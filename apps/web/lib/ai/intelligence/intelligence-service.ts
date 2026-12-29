@@ -14,6 +14,8 @@ import {
   OpenAIProvider,
 } from "../providers";
 
+import { AnalysisCacheService } from "@/lib/analysis-cache";
+
 export class AIIntelligenceService {
   static createPrompt(
     setup: InstitutionalSetup,
@@ -37,9 +39,25 @@ export class AIIntelligenceService {
     const prompt =
       this.createPrompt(setup, macroAnalysis);
 
-    return OpenAIProvider.generate(
+    const signature = JSON.stringify(prompt);
+    const cached = await AnalysisCacheService.getAiBrief(
+      setup.symbol,
+      setup.timeframe,
+    );
+    if (cached?.signature === signature) return cached.brief;
+
+    const brief = await OpenAIProvider.generate(
       prompt.system,
       prompt.user
     );
+    if (brief) {
+      await AnalysisCacheService.saveAiBrief(
+        setup.symbol,
+        setup.timeframe,
+        { signature, brief },
+        60,
+      );
+    }
+    return brief;
   }
 }

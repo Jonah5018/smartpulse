@@ -51,8 +51,8 @@ export class OpportunityEngine {
       );
 
     const higherTimeframeBias =
-      this.toOpportunityBias(
-        setup.direction
+      this.toHigherTimeframeBias(
+        setup.contextTrend
       );
 
     return {
@@ -110,9 +110,11 @@ export class OpportunityEngine {
         setup.liquiditySweep,
 
       displacement:
-        setup.displacement?.direction === "bullish"
+        setup.displacement?.detected &&
+        setup.displacement.direction === "bullish"
           ? "bullish"
-          : setup.displacement?.direction === "bearish"
+          : setup.displacement?.detected &&
+              setup.displacement.direction === "bearish"
             ? "bearish"
             : null,
 
@@ -145,23 +147,20 @@ export class OpportunityEngine {
     return direction;
   }
 
-  private static toOpportunityBias(
-    direction:
-      | "buy"
-      | "sell"
-      | "neutral"
+  private static toHigherTimeframeBias(
+    trend: InstitutionalSetup["contextTrend"]
   ):
     | "bullish"
     | "bearish"
     | "neutral" {
     if (
-      direction === "buy"
+      trend === "bullish"
     ) {
       return "bullish";
     }
 
     if (
-      direction === "sell"
+      trend === "bearish"
     ) {
       return "bearish";
     }

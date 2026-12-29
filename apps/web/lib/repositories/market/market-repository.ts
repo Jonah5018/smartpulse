@@ -1,450 +1,324 @@
 import {
   MarketDataService,
-} from "@/lib/providers/market-data";
-
-import {
   MarketDataError,
+  TwelveDataProvider,
+  RequestBudget,
 } from "@/lib/providers/market-data";
+import type { LiveMarketQuote } from "@/lib/providers/market-data";
+import type { CandleInterval, MarketCandle } from "@/lib/market";
+import { findInstrument, type MarketInstrument } from "@/lib/market/market-universe";
+import { MarketCache, SharedCacheStore } from "@/lib/cache";
 
-import type {
-  LiveMarketQuote,
-} from "@/lib/providers/market-data";
+interface QuoteCacheEntry {
+  data: LiveMarketQuote;
+  expiresAt: number;
+}
 
-import type {
-  CandleInterval,
-  MarketCandle,
-} from "@/lib/market";
-
-import {
-  MarketCache,
-} from "@/lib/cache";
+const QUOTE_TTL_SECONDS = 60;
+const CANDLE_TTL_SECONDS = 60;
 
 export class MarketRepository {
-  private static quoteCache =
-    new Map<
-      string,
-      {
-        data: LiveMarketQuote[];
-        expiresAt: number;
-      }
-    >();
+  private static quoteCache = new Map<string, QuoteCacheEntry>();
+  private static quoteRequests = new Map<string, Promise<LiveMarketQuote>>();
+  private static candleRequests = new Map<string, Promise<MarketCandle[]>>();
+  private static budget = new RequestBudget();
 
-  private static candleCache =
-    new Map<
-      string,
-      {
-        data: MarketCandle[];
-        expiresAt: number;
-      }
-    >();
+  private static instrument(symbol: string): MarketInstrument {
+    const instrument = findInstrument(symbol);
 
-  /*
-   * In-flight requests prevent multiple callers
-   * from requesting the same provider resource
-   * simultaneously.
-   */
-  private static quoteRequests =
-    new Map<
-      string,
-      Promise<LiveMarketQuote[]>
-    >();
-
-  private static candleRequests =
-    new Map<
-      string,
-      Promise<MarketCandle[]>
-    >();
-
-  /*
-   * Provider cooldown.
-   *
-   * When Twelve Data returns HTTP 429, SmartPulse
-   * temporarily stops making new provider requests.
-   *
-   * Cached data can still be returned while the
-   * provider is cooling down.
-   */
-  private static providerCooldownUntil =
-    0;
-
-  private static readonly QUOTE_CACHE_DURATION =
-    60 * 1000;
-
-  private static readonly CANDLE_CACHE_DURATION =
-    60 * 1000;
-
-  private static readonly PROVIDER_COOLDOWN_DURATION =
-    60 * 1000;
-
-  /**
-   * Check whether the market-data provider is
-   * currently in a local cooldown period.
-   */
-  private static isProviderCoolingDown(): boolean {
-    return (
-      Date.now() <
-      this.providerCooldownUntil
-    );
-  }
-
-  /**
-   * Mark the provider as temporarily unavailable.
-   */
-  private static markProviderRateLimited(
-    error: MarketDataError
-  ): void {
-    if (
-      error.status !== 429
-    ) {
-      return;
+    if (!instrument?.enabled || !instrument.providerSymbols.twelveData) {
+      throw new MarketDataError("Unsupported or unavailable instrument.", {
+        provider: "twelve-data",
+        retryable: false,
+      });
     }
 
-    this.providerCooldownUntil =
-      Date.now() +
-      this.PROVIDER_COOLDOWN_DURATION;
+    return instrument;
+  }
+
+  private static quoteKey(instrumentId: string): string {
+    return "twelveData:" + instrumentId;
+  }
+
+  private static readLocalQuote(instrumentId: string): LiveMarketQuote | null {
+    const key = this.quoteKey(instrumentId);
+    const cached = this.quoteCache.get(key);
+
+    if (cached && Date.now() < cached.expiresAt) {
+      return cached.data;
+    }
+
+    if (cached) {
+      this.quoteCache.delete(key);
+    }
+
+    return null;
   }
 
   /**
-   * Create a consistent rate-limit error when
-   * SmartPulse blocks a request locally.
+   * Fetch live market quotes using a two-tier (L1 memory → L2 Supabase)
+   * per-symbol cache, in-flight symbol coalescing, and credit-aware batching
+   * into single Twelve Data `/quote` HTTP calls.
    */
-  private static createCooldownError():
-    MarketDataError {
-    const remaining =
-      Math.max(
-        0,
-        Math.ceil(
-          (
-            this.providerCooldownUntil -
-            Date.now()
-          ) / 1000
-        )
-      );
-
-    return new MarketDataError(
-      `Market data provider is temporarily rate-limited. Retry in approximately ${remaining} seconds.`,
-      {
-        status: 429,
-        provider:
-          "twelve-data",
-        retryable: true,
-      }
-    );
-  }
-
-  /**
-   * Get live market quotes.
-   *
-   * Quotes are cached for 60 seconds.
-   *
-   * Simultaneous requests for the same symbol
-   * collection share one provider request.
-   *
-   * If Twelve Data returns 429, SmartPulse enters
-   * a short provider cooldown and avoids making
-   * additional requests during that period.
-   */
-  static async getQuotes(
-    symbols: string[]
-  ): Promise<LiveMarketQuote[]> {
-    const normalizedSymbols =
-      symbols
-        .map((symbol) =>
-          symbol.trim().toUpperCase()
-        )
-        .filter(Boolean);
-
-    if (
-      normalizedSymbols.length === 0
-    ) {
+  static async getQuotes(symbols: string[]): Promise<LiveMarketQuote[]> {
+    if (symbols.length === 0) {
       return [];
     }
 
-    const cacheKey =
-      [...normalizedSymbols]
-        .sort()
-        .join(",");
+    const instruments = [
+      ...new Map(
+        symbols.map((symbol) => {
+          const instrument = this.instrument(symbol);
+          return [instrument.id, instrument] as const;
+        }),
+      ).values(),
+    ];
 
-    const now =
-      Date.now();
+    const resolved = new Map<string, LiveMarketQuote>();
+    const pendingPromises = new Map<string, Promise<LiveMarketQuote>>();
+    const needL2Lookup: MarketInstrument[] = [];
 
-    /*
-     * ------------------------------------------------
-     * COMPLETED CACHE
-     * ------------------------------------------------
-     *
-     * Always prefer valid cached data.
-     *
-     * This means a temporary provider outage does
-     * not automatically destroy recently available
-     * market information.
-     */
+    // 1. Check L1 per-symbol cache and already in-flight symbol requests.
+    for (const instrument of instruments) {
+      const local = this.readLocalQuote(instrument.id);
+      if (local) {
+        resolved.set(instrument.id, local);
+        continue;
+      }
 
-    const memoryCache =
-      this.quoteCache.get(
-        cacheKey
+      const inFlight = this.quoteRequests.get(this.quoteKey(instrument.id));
+      if (inFlight) {
+        pendingPromises.set(instrument.id, inFlight);
+        continue;
+      }
+
+      needL2Lookup.push(instrument);
+    }
+
+    // 2. Batch-hydrate remaining misses from shared L2 Supabase cache.
+    if (needL2Lookup.length > 0) {
+      const remoteHits = await SharedCacheStore.getQuotes(
+        needL2Lookup.map((instrument) => instrument.symbol),
       );
 
-    if (
-      memoryCache &&
-      now < memoryCache.expiresAt
-    ) {
-      return memoryCache.data;
+      for (const instrument of needL2Lookup) {
+        const hit = remoteHits.get(instrument.symbol.trim().toUpperCase());
+        if (hit && Date.now() < hit.expiresAt) {
+          this.quoteCache.set(this.quoteKey(instrument.id), {
+            data: hit.quote,
+            expiresAt: hit.expiresAt,
+          });
+          resolved.set(instrument.id, hit.quote);
+        }
+      }
     }
 
-    /*
-     * ------------------------------------------------
-     * PROVIDER COOLDOWN
-     * ------------------------------------------------
-     */
+    // 3. Re-check L1 and in-flight requests after awaiting L2 to coalesce
+    // overlapping concurrent baskets before launching provider batches.
+    const toFetch: MarketInstrument[] = [];
+    for (const instrument of instruments) {
+      if (resolved.has(instrument.id) || pendingPromises.has(instrument.id)) {
+        continue;
+      }
 
-    if (
-      this.isProviderCoolingDown()
-    ) {
-      throw this.createCooldownError();
+      const local = this.readLocalQuote(instrument.id);
+      if (local) {
+        resolved.set(instrument.id, local);
+        continue;
+      }
+
+      const inFlight = this.quoteRequests.get(this.quoteKey(instrument.id));
+      if (inFlight) {
+        pendingPromises.set(instrument.id, inFlight);
+        continue;
+      }
+
+      toFetch.push(instrument);
     }
 
-    /*
-     * ------------------------------------------------
-     * IN-FLIGHT REQUEST
-     * ------------------------------------------------
-     */
-
-    const existingRequest =
-      this.quoteRequests.get(
-        cacheKey
+    // 4. Launch batched provider requests respecting max batch size and
+    // per-minute credit budget, registering per-symbol in-flight promises.
+    if (toFetch.length > 0) {
+      const batchSize = Math.max(
+        1,
+        Math.min(
+          TwelveDataProvider.getMaxQuoteBatchSize(),
+          this.budget.getCreditsPerMinute(),
+        ),
       );
 
-    if (existingRequest) {
-      return existingRequest;
+      for (let offset = 0; offset < toFetch.length; offset += batchSize) {
+        const chunk = toFetch.slice(offset, offset + batchSize);
+        const batchPromise = this.fetchQuoteBatch(chunk);
+
+        for (const instrument of chunk) {
+          const key = this.quoteKey(instrument.id);
+          const symbolPromise = batchPromise
+            .then((quoteMap) => {
+              const quote = quoteMap.get(instrument.id);
+              if (!quote) {
+                throw new MarketDataError(
+                  "Provider returned no quote for the requested instrument.",
+                  { provider: "twelve-data" },
+                );
+              }
+              return quote;
+            })
+            .finally(() => {
+              if (this.quoteRequests.get(key) === symbolPromise) {
+                this.quoteRequests.delete(key);
+              }
+            });
+
+          this.quoteRequests.set(key, symbolPromise);
+          pendingPromises.set(instrument.id, symbolPromise);
+        }
+      }
     }
 
-    /*
-     * ------------------------------------------------
-     * PROVIDER REQUEST
-     * ------------------------------------------------
-     */
-
-    const request =
-      MarketDataService.quotes(
-        normalizedSymbols
-      )
-        .then((quotes) => {
-          this.quoteCache.set(
-            cacheKey,
-            {
-              data: quotes,
-              expiresAt:
-                Date.now() +
-                this.QUOTE_CACHE_DURATION,
-            }
-          );
-
-          return quotes;
-        })
-        .catch((error) => {
-          if (
-            error instanceof
-              MarketDataError &&
-            error.status === 429
-          ) {
-            this.markProviderRateLimited(
-              error
-            );
-          }
-
-          throw error;
-        })
-        .finally(() => {
-          this.quoteRequests.delete(
-            cacheKey
-          );
-        });
-
-    this.quoteRequests.set(
-      cacheKey,
-      request
+    // 5. Collect settled results in requested order. Partial baskets stay
+    // useful; throw only if zero quotes could be resolved.
+    const pendingEntries = [...pendingPromises.entries()];
+    const settled = await Promise.allSettled(
+      pendingEntries.map(([, promise]) => promise),
     );
 
-    return request;
+    let firstFailure: unknown = null;
+    settled.forEach((result, index) => {
+      const [instrumentId] = pendingEntries[index];
+      if (result.status === "fulfilled") {
+        resolved.set(instrumentId, result.value);
+      } else if (firstFailure === null) {
+        firstFailure = result.reason;
+      }
+    });
+
+    const quotes: LiveMarketQuote[] = [];
+    for (const instrument of instruments) {
+      const quote = resolved.get(instrument.id);
+      if (quote) {
+        quotes.push(quote);
+      }
+    }
+
+    if (quotes.length === 0 && firstFailure !== null) {
+      throw firstFailure;
+    }
+
+    return quotes;
   }
 
-  /**
-   * Get historical OHLC candles.
-   *
-   * Candle data is cached for 60 seconds.
-   *
-   * Simultaneous requests for the same
-   * symbol, interval and output size share
-   * one provider request.
-   *
-   * The same provider cooldown used by quotes
-   * also protects candle requests.
-   */
+  private static async fetchQuoteBatch(
+    chunk: MarketInstrument[],
+  ): Promise<Map<string, LiveMarketQuote>> {
+    const quotes = await this.budget.run(
+      () => MarketDataService.quotes(chunk.map((item) => item.symbol)),
+      chunk.length,
+    );
+
+    const quoteMap = new Map<string, LiveMarketQuote>();
+    const expiresAt = Date.now() + QUOTE_TTL_SECONDS * 1000;
+    const validQuotes: LiveMarketQuote[] = [];
+
+    for (const quote of quotes) {
+      const instrument = findInstrument(quote.symbol);
+      if (!instrument) {
+        continue;
+      }
+
+      quoteMap.set(instrument.id, quote);
+      this.quoteCache.set(this.quoteKey(instrument.id), {
+        data: quote,
+        expiresAt,
+      });
+      validQuotes.push(quote);
+    }
+
+    if (validQuotes.length > 0) {
+      await SharedCacheStore.setQuotes(validQuotes, QUOTE_TTL_SECONDS);
+    }
+
+    return quoteMap;
+  }
+
   static async getCandles(
     symbol: string,
     interval: CandleInterval,
-    outputsize: number = 200
+    outputsize = 200,
   ): Promise<MarketCandle[]> {
-    const normalizedSymbol =
-      symbol.trim().toUpperCase();
+    const instrument = this.instrument(symbol);
 
-    if (!normalizedSymbol) {
-      throw new Error(
-        "Market symbol is required."
-      );
+    if (!Number.isInteger(outputsize) || outputsize < 1 || outputsize > 5000) {
+      throw new MarketDataError("Candle outputsize must be between 1 and 5000.");
     }
 
-    if (
-      !Number.isInteger(outputsize) ||
-      outputsize <= 0
-    ) {
-      throw new Error(
-        "outputsize must be a positive integer."
-      );
-    }
+    const key = ["twelveData", instrument.id, interval, outputsize].join("|");
+    const cacheIdentity = "twelveData:" + instrument.id;
+    const cached = MarketCache.get(cacheIdentity, interval, outputsize);
+    if (cached) return cached;
 
-    const cacheKey =
-      [
-        normalizedSymbol,
+    const existing = this.candleRequests.get(key);
+    if (existing) return existing;
+
+    const request = (async () => {
+      const remote = await SharedCacheStore.getCandles(
+        instrument.symbol,
         interval,
         outputsize,
-      ].join("|");
-
-    const now =
-      Date.now();
-
-    /*
-     * ------------------------------------------------
-     * COMPLETED CACHE
-     * ------------------------------------------------
-     */
-
-    const memoryCache =
-      MarketCache.get(
-        normalizedSymbol,
-        interval
-    );
-
-    if (memoryCache) {
-      return memoryCache;
-    }
-
-    /*
-     * ------------------------------------------------
-     * PROVIDER COOLDOWN
-     * ------------------------------------------------
-     */
-
-    if (
-      this.isProviderCoolingDown()
-   ) {
-    const persistent =
-      MarketCache.get(
-        normalizedSymbol,
-        interval
       );
 
-    if (persistent) {
-      return persistent;
-   }
-
-   throw this.createCooldownError();
-  }
-
-    /*
-     * ------------------------------------------------
-     * IN-FLIGHT REQUEST
-     * ------------------------------------------------
-     */
-
-    const existingRequest =
-      this.candleRequests.get(
-        cacheKey
-      );
-
-    if (existingRequest) {
-      return existingRequest;
-    }
-
-    /*
-     * ------------------------------------------------
-     * PROVIDER REQUEST
-     * ------------------------------------------------
-     */
-
-    const candleRequest =
-      MarketDataService.candles(
-        normalizedSymbol,
-        interval,
-        outputsize
-      )
-        .then((candles) => {
-          this.candleCache.set(
-            cacheKey,
-            {
-              data: candles,
-              expiresAt:
-                Date.now() +
-                this.CANDLE_CACHE_DURATION,
-            }
-          );
-          MarketCache.set(
-            normalizedSymbol,
-            interval,
-            candles,
-            60
+      if (remote && Date.now() < remote.expiresAt) {
+        const remainingSeconds = Math.max(
+          1,
+          Math.ceil((remote.expiresAt - Date.now()) / 1000),
         );
-        return candles;
-      })
-        .catch((error) => {
-          if (
-            error instanceof MarketDataError &&
-            error.status === 429
-          ) {
-            this.markProviderRateLimited(error);
+        MarketCache.set(
+          cacheIdentity,
+          interval,
+          remote.candles,
+          remainingSeconds,
+          outputsize,
+        );
+        return remote.candles;
+      }
 
-            const fallback = MarketCache.get(
-              normalizedSymbol,
-              interval
-            );
+      const candles = await this.budget.run(
+        () => MarketDataService.candles(instrument.symbol, interval, outputsize),
+        1,
+      );
 
-            if (fallback) {
-              return fallback;
-            }
-          }
+      MarketCache.set(
+        cacheIdentity,
+        interval,
+        candles,
+        CANDLE_TTL_SECONDS,
+        outputsize,
+      );
+      await SharedCacheStore.setCandles(
+        instrument.symbol,
+        interval,
+        outputsize,
+        candles,
+        CANDLE_TTL_SECONDS,
+      );
+      return candles;
+    })().finally(() => {
+      if (this.candleRequests.get(key) === request) {
+        this.candleRequests.delete(key);
+      }
+    });
 
-          throw error;
-        })
-        .finally(() => {
-          this.candleRequests.delete(
-            cacheKey
-          );
-        });
-
-    this.candleRequests.set(
-      cacheKey,
-      candleRequest
-    );
-
-    return candleRequest;
+    this.candleRequests.set(key, request);
+    return request;
   }
 
-  /**
-   * Clear all completed cache,
-   * in-flight request and provider cooldown state.
-   */
+  /** Tests/maintenance only; never clear the quota on ordinary navigation. */
   static clearCache(): void {
     this.quoteCache.clear();
-
-    this.candleCache.clear();
-
     this.quoteRequests.clear();
-
     this.candleRequests.clear();
-
-    this.providerCooldownUntil =
-      0;
+    this.budget = new RequestBudget();
     MarketCache.clear();
+    SharedCacheStore.resetCircuitBreaker();
   }
 }

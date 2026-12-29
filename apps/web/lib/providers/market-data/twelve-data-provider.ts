@@ -1,3 +1,5 @@
+import { findInstrument } from "@/lib/market/market-universe";
+
 import type {
   CandleInterval,
   MarketCandle,
@@ -35,6 +37,7 @@ interface TwelveDataQuoteResponse
   extends TwelveDataErrorResponse {
   [key: string]:
     | TwelveDataQuote
+    | TwelveDataErrorResponse
     | string
     | number
     | undefined;
@@ -61,9 +64,29 @@ export class TwelveDataProvider {
   private static readonly BASE_URL =
     "https://api.twelvedata.com";
 
+  private static readonly DEFAULT_MAX_QUOTE_BATCH = 8;
+
+  private static readonly HARD_MAX_QUOTE_BATCH = 120;
+
+  /**
+   * Maximum number of symbols included in a single Twelve Data `/quote` HTTP
+   * call. Defaults to 8 (matching the default per-minute credit ceiling) and
+   * can be tuned via `TWELVE_DATA_MAX_QUOTE_BATCH`.
+   */
+  static getMaxQuoteBatchSize(): number {
+    const raw = Number(process.env.TWELVE_DATA_MAX_QUOTE_BATCH);
+    if (!Number.isInteger(raw) || raw < 1) {
+      return this.DEFAULT_MAX_QUOTE_BATCH;
+    }
+
+    return Math.min(raw, this.HARD_MAX_QUOTE_BATCH);
+  }
+
   /**
    * Fetches the latest market quotes
-   * for the requested symbols.
+   * for the requested symbols, batching
+   * multiple symbols into a single `/quote`
+   * request up to the configured batch size.
    */
   static async quotes(
     symbols: string[]
@@ -77,6 +100,26 @@ export class TwelveDataProvider {
       return [];
     }
 
+    const providerSymbols = [
+      ...new Set(symbols.map((symbol) => this.providerSymbol(symbol))),
+    ];
+
+    const batchSize = this.getMaxQuoteBatchSize();
+    const collected: LiveMarketQuote[] = [];
+
+    for (let offset = 0; offset < providerSymbols.length; offset += batchSize) {
+      const chunk = providerSymbols.slice(offset, offset + batchSize);
+      const chunkQuotes = await this.fetchQuoteChunk(chunk, apiKey);
+      collected.push(...chunkQuotes);
+    }
+
+    return collected;
+  }
+
+  private static async fetchQuoteChunk(
+    providerSymbols: string[],
+    apiKey: string
+  ): Promise<LiveMarketQuote[]> {
     const url =
       new URL(
         `${this.BASE_URL}/quote`
@@ -84,13 +127,15 @@ export class TwelveDataProvider {
 
     url.searchParams.set(
       "symbol",
-      symbols.join(",")
+      providerSymbols.join(",")
     );
 
     url.searchParams.set(
       "apikey",
       apiKey
     );
+
+    url.searchParams.set("timezone", "UTC");
 
     try {
       const response =
@@ -100,6 +145,7 @@ export class TwelveDataProvider {
             next: {
               revalidate: 60,
             },
+            signal: AbortSignal.timeout(15_000),
           }
         );
 
@@ -113,7 +159,8 @@ export class TwelveDataProvider {
       );
 
       return this.parseQuotes(
-        data
+        data,
+        providerSymbols.length
       );
     } catch (error) {
       throw this.normalizeError(
@@ -133,8 +180,12 @@ export class TwelveDataProvider {
     interval: CandleInterval,
     outputsize: number = 200
   ): Promise<MarketCandle[]> {
-    const apiKey =
-      this.getApiKey();
+    const apiKey = this.getApiKey();
+    symbol = findInstrument(symbol)?.symbol ?? symbol;
+
+    if (!["1min", "5min", "15min", "30min", "1h", "2h", "4h", "8h", "1day"].includes(interval)) {
+      throw new MarketDataError("Unsupported timeframe.", { provider: "twelve-data" });
+    }
 
     if (
       !Number.isInteger(
@@ -155,7 +206,7 @@ export class TwelveDataProvider {
 
     url.searchParams.set(
       "symbol",
-      symbol
+      this.providerSymbol(symbol)
     );
 
     url.searchParams.set(
@@ -207,6 +258,7 @@ export class TwelveDataProvider {
             next: {
               revalidate: 30,
             },
+            signal: AbortSignal.timeout(15_000),
           }
         );
 
@@ -232,6 +284,29 @@ export class TwelveDataProvider {
     }
   }
 
+  private static providerSymbol(value: string): string {
+    const instrument = findInstrument(value);
+    const mapped = instrument?.providerSymbols.twelveData;
+
+    if (!instrument?.enabled || !mapped) {
+      throw new MarketDataError("Unsupported or unavailable instrument.", { provider: "twelve-data" });
+    }
+
+    return mapped;
+  }
+
+  private static utcTimestamp(value: string): string {
+    const normalized = value.includes("T") ? value : value.replace(" ", "T");
+    const utc = /(?:Z|[+-][0-9]{2}:[0-9]{2})$/.test(normalized) ? normalized : normalized + "Z";
+    const milliseconds = Date.parse(utc);
+
+    if (!Number.isFinite(milliseconds)) {
+      throw new MarketDataError("Invalid market-data timestamp.", { provider: "twelve-data" });
+    }
+
+    return new Date(milliseconds).toISOString();
+  }
+
   /**
    * Ensures the API key exists before
    * making any external request.
@@ -241,8 +316,9 @@ export class TwelveDataProvider {
       process.env.TWELVE_DATA_API_KEY;
 
     if (!apiKey) {
-      throw new Error(
-        "TWELVE_DATA_API_KEY is missing."
+      throw new MarketDataError(
+        "TWELVE_DATA_API_KEY is missing.",
+        { provider: "twelve-data", retryable: false }
       );
     }
 
@@ -331,70 +407,85 @@ export class TwelveDataProvider {
    * bid and ask.
    */
   private static parseQuotes(
-    data: TwelveDataQuoteResponse
+    data: TwelveDataQuoteResponse,
+    requestedCount: number = 1
   ): LiveMarketQuote[] {
-    return Object.values(data)
-      .filter(
-        (
-          value
-        ): value is TwelveDataQuote =>
-          this.isQuote(value)
-      )
-      .map(
-        (quote) => {
-          const price =
-            this.toNumber(
-              quote.close
-            );
+    if (this.isQuote(data)) {
+      return [this.toLiveQuote(data)];
+    }
 
-          const changePercent =
-            this.toNumber(
-              quote.percent_change
-            );
+    const entries = Object.values(data);
+    const errors = entries.filter((value): value is TwelveDataErrorResponse =>
+      this.isErrorEntry(value)
+    );
 
-          if (
-            price === null
-          ) {
-            throw new Error(
-              `Invalid price returned for ${
-                quote.symbol ??
-                "unknown symbol"
-              }.`
-            );
-          }
-
-          return {
-            symbol:
-              quote.symbol ??
-              "UNKNOWN",
-
-            name:
-              quote.name ??
-              quote.symbol ??
-              "Unknown Instrument",
-
-            /*
-             * The current Twelve Data
-             * quote endpoint does not provide
-             * a genuine executable bid/ask pair.
-             *
-             * Do not fabricate these values.
-             */
-            bid: null,
-
-            ask: null,
-
-            price,
-
-            changePercent:
-              changePercent ?? 0,
-
-            timestamp:
-              quote.datetime ??
-              new Date().toISOString(),
-          };
+    const rateLimitError = errors.find((entry) => entry.code === 429);
+    if (rateLimitError) {
+      throw new MarketDataError(
+        `Twelve Data API error (429): ${rateLimitError.message ?? "Rate limit exceeded."}`,
+        {
+          status: 429,
+          provider: "twelve-data",
+          retryable: true,
         }
       );
+    }
+
+    const quotes = entries
+      .filter((value): value is TwelveDataQuote => this.isQuote(value))
+      .map((quote) => this.toLiveQuote(quote));
+
+    if (quotes.length === 0 && errors.length > 0) {
+      const firstError = errors[0];
+      const code = firstError.code ?? null;
+      throw new MarketDataError(
+        `Twelve Data API error${code !== null ? ` (${code})` : ""}: ${
+          firstError.message ?? "Unknown API error."
+        }`,
+        {
+          status: code,
+          provider: "twelve-data",
+          retryable: code === 429 || (code !== null && code >= 500),
+        }
+      );
+    }
+
+    if (quotes.length === 0 && requestedCount > 0) {
+      throw new MarketDataError("Malformed market quote.", {
+        provider: "twelve-data",
+      });
+    }
+
+    return quotes;
+  }
+
+  private static toLiveQuote(quote: TwelveDataQuote): LiveMarketQuote {
+    const price = this.toNumber(quote.close);
+    const changePercent = this.toNumber(quote.percent_change);
+    const instrument = findInstrument(quote.symbol ?? "");
+
+    if (!instrument || price === null || price <= 0 || changePercent === null || !quote.datetime) {
+      throw new MarketDataError("Malformed market quote.", { provider: "twelve-data" });
+    }
+
+    return {
+      symbol: instrument.symbol,
+      name: quote.name ?? instrument.name,
+      bid: null,
+      ask: null,
+      price,
+      changePercent,
+      timestamp: this.utcTimestamp(quote.datetime),
+    };
+  }
+
+  private static isErrorEntry(value: unknown): value is TwelveDataErrorResponse {
+    if (typeof value !== "object" || value === null) {
+      return false;
+    }
+
+    const candidate = value as TwelveDataErrorResponse;
+    return candidate.status === "error";
   }
 
   /**
@@ -452,6 +543,7 @@ export class TwelveDataProvider {
           }
 
           if (
+            low <= 0 ||
             high < low ||
             open < low ||
             open > high ||
@@ -469,7 +561,7 @@ export class TwelveDataProvider {
             interval,
 
             timestamp:
-              candle.datetime,
+              this.utcTimestamp(candle.datetime),
 
             open,
 
@@ -490,7 +582,13 @@ export class TwelveDataProvider {
       );
     }
 
-    return candles;
+    const ordered = candles.sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp));
+
+    if (ordered.some((candle, index) => index > 0 && candle.timestamp === ordered[index - 1].timestamp)) {
+      throw new MarketDataError("Duplicate candle timestamps.", { provider: "twelve-data" });
+    }
+
+    return ordered;
   }
 
   /**
@@ -533,7 +631,7 @@ export class TwelveDataProvider {
       | undefined
   ): number | null {
     if (
-      value === undefined
+      value === undefined || value === null || (typeof value === "string" && value.trim() === "")
     ) {
       return null;
     }
@@ -559,7 +657,7 @@ export class TwelveDataProvider {
   private static normalizeError(
     error: unknown,
     fallbackMessage: string
-  ): Error {
+  ): MarketDataError {
     if (
       error instanceof
       MarketDataError
@@ -567,15 +665,9 @@ export class TwelveDataProvider {
       return error;
     }
 
-    if (
-      error instanceof
-      Error
-    ) {
-      return error;
-    }
-
-    return new Error(
-      fallbackMessage
+    return new MarketDataError(
+      fallbackMessage,
+      { provider: "twelve-data", retryable: true }
     );
   }
 }

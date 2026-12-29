@@ -53,7 +53,9 @@ export function MarketRegimeCard({
       <div className="flex items-center justify-between">
         <div>
           <p className="text-xs uppercase tracking-[0.18em] text-slate-500">
-            Institutional Context
+            {regime.source === "price_structure"
+              ? "Price Structure Context"
+              : "Institutional Context"}
           </p>
 
           <h2 className="mt-1 text-xl font-semibold text-white">

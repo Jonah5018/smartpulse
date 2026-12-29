@@ -1,9 +1,10 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono, Inter } from "next/font/google";
 import "./globals.css";
 
 import { cn } from "@/lib/utils";
 import { ThemeProvider } from "@/components/providers/theme-provider";
+import { AndroidBackHandler } from "@/components/native/android-back-handler";
 
 const inter = Inter({
   subsets: ["latin"],
@@ -26,6 +27,13 @@ export const metadata: Metadata = {
     "Institutional Market Intelligence for Retail Traders",
 };
 
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+  themeColor: "#020617",
+};
+
 export default function RootLayout({
   children,
 }: Readonly<{
@@ -45,6 +53,7 @@ export default function RootLayout({
     >
       <body className="min-h-screen flex flex-col">
         <ThemeProvider>
+          <AndroidBackHandler />
           {children}
         </ThemeProvider>
       </body>

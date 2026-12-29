@@ -1,53 +1,23 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useSyncExternalStore } from "react";
 
 import {
   TimezoneService,
 } from "@/lib/timezone";
 
-export function TimezoneDisplay() {
-  const [timezone, setTimezone] =
-    useState<string | null>(null);
+function subscribeToClock(onChange: () => void) {
+  const interval = window.setInterval(onChange, 1000);
+  return () => window.clearInterval(interval);
+}
 
-  const [localTime, setLocalTime] =
-    useState<string | null>(null);
+function getServerTime() {
+  return null;
+}
 
-  useEffect(() => {
-    const detectedTimezone =
-      TimezoneService.detectBrowserTimezone();
-
-    setTimezone(detectedTimezone);
-
-    const updateTime = () => {
-      setLocalTime(
-        TimezoneService.format(
-          new Date(),
-          {
-            mode: "auto",
-            timezone: null,
-          },
-          {
-            dateStyle: "medium",
-            timeStyle: "short",
-          }
-        )
-      );
-    };
-
-    updateTime();
-
-    const interval =
-      window.setInterval(
-        updateTime,
-        1000
-      );
-
-    return () =>
-      window.clearInterval(
-        interval
-      );
-  }, []);
+export function TimezoneDisplay({ timezone: preferredTimezone }: { timezone?: string | null }) {
+  const localTime = useSyncExternalStore(subscribeToClock, () => TimezoneService.format(new Date(), preferredTimezone ? { mode: "manual", timezone: preferredTimezone } : undefined), getServerTime);
+  const timezone = localTime ? (preferredTimezone || TimezoneService.detectBrowserTimezone()) : null;
 
   if (!timezone || !localTime) {
     return (

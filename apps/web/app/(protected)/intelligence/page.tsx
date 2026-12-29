@@ -1,16 +1,87 @@
+import { AnnotatedChart } from "@/components/intelligence/annotated-chart";
+import type { ReactNode } from "react";
+
+import { PriceActionCard } from "@/components/intelligence/price-action-card";
+
 import Link from "next/link";
+
+import {
+  ArrowUpRight,
+  BookOpen,
+  ChevronRight,
+} from "lucide-react";
 
 import {
   DashboardShell,
 } from "@/components/layout/dashboard-shell";
 
 import {
+  PageHeading,
+} from "@/components/workspace/page-heading";
+
+import {
   MarketIntelligence,
 } from "@/components/dashboard/market-intelligence";
 
 import {
-  LoadMarketIntelligence,
-} from "@/lib/application/intelligence/load-market-intelligence";
+  AIMarketBrief,
+} from "@/components/intelligence/ai-market-brief";
+
+import {
+  MacroIntelligenceCard,
+} from "@/components/intelligence/macro-intelligence-card";
+
+import {
+  TopDownAnalysisCard,
+} from "@/components/intelligence/top-down-analysis-card";
+
+import {
+  InstitutionalSnapshotCard,
+} from "@/components/intelligence/institutional-snapshot-card";
+
+import {
+  ExecutionChecklistCard,
+} from "@/components/intelligence/execution-checklist-card";
+
+import {
+  MarketStructureTimeline,
+} from "@/components/intelligence/market-structure-timeline";
+
+import {
+  AIInstitutionalMentorCard,
+} from "@/components/intelligence/ai-institutional-mentor-card";
+
+import {
+  OpportunityRankingBoard,
+} from "@/components/intelligence/opportunity-ranking-board";
+
+import {
+  AITradeJournalCard,
+} from "@/components/intelligence/ai-trade-journal-card";
+
+import {
+  AnalysisFreshness,
+} from "@/components/intelligence/analysis-freshness";
+
+import {
+  LiquidityLadderCard,
+} from "@/components/liquidity";
+
+import {
+  MarketRegimeCard,
+} from "@/components/regime";
+
+import {
+  ConfluenceMatrixCard,
+} from "@/components/confluence";
+
+import {
+  LoadProtectedMarketIntelligence,
+} from "@/lib/application/intelligence/load-protected-market-intelligence";
+
+import {
+  EntitlementAccessError,
+} from "@/lib/billing/access";
 
 import {
   requireTrader,
@@ -21,85 +92,45 @@ import {
 } from "@/lib/providers/market-data";
 
 import {
+  getActiveMarketGroups,
   getActiveMarketSymbols,
+  normalizeMarketSymbol,
 } from "@/lib/market/market-universe";
 
-import {
-  AIMarketBrief,
-} from "@/components/intelligence/ai-market-brief";
-
-import {
-  LoadMacroIntelligence,
-} from "@/lib/application/macro/load-macro-intelligence";
-
-import {
-  MacroIntelligenceCard,
-} from "@/components/intelligence/macro-intelligence-card";
-
-import {
-  LiquidityLadderCard,
-} from "@/components/liquidity";
-
-import {
-  LoadLiquidityIntelligence,
-} from "@/lib/application/liquidity/load-liquidity-intelligence";
-
-import {
-  MarketRegimeCard,
-} from "@/components/regime";
-
-import {
-  LoadMarketRegime,
-} from "@/lib/application/regime/load-market-regime";
-
-import {
-  ConfluenceMatrixCard,
-} from "@/components/confluence";
-
-import {
-  LoadConfluenceMatrix,
-} from "@/lib/application/confluence/load-confluence-matrix";
-
-import {
-  LoadMacroContext,
-} from "@/lib/application/macro-context/load-macro-context";
-
-import { 
-  TopDownAnalysisCard, 
-} from "@/components/intelligence/top-down-analysis-card";
-
-import { 
-  InstitutionalSnapshotCard,
-} from "@/components/intelligence/institutional-snapshot-card";
-
-import { 
-  ExecutionChecklistCard,
-} from "@/components/intelligence/execution-checklist-card";
-
-import { 
-  MarketStructureTimeline, 
-} from "@/components/intelligence/market-structure-timeline";
-
-import { 
-  AIInstitutionalMentorCard, 
-} from "@/components/intelligence/ai-institutional-mentor-card";
-
-import { 
-  MarketBrowser, 
-} from "@/components/intelligence/market-browser";
-
-import { 
-  OpportunityRankingBoard, 
-} from "@/components/intelligence/opportunity-ranking-board";
-
-import {
-  AITradeJournalCard,
-} from "@/components/intelligence/ai-trade-journal-card";
+interface EvidenceProps {
+  title: string;
+  description: string;
+  children: ReactNode;
+}
 
 interface IntelligencePageProps {
   searchParams: Promise<{
-    symbol?: string;
+    symbol?: string | string[];
   }>;
+}
+
+function Evidence({
+  title,
+  description,
+  children,
+}: EvidenceProps) {
+  return (
+    <details className="sp-disclosure">
+      <summary>
+        <span>
+          {title}
+        </span>
+
+        <span className="mt-1 block pl-4 text-xs font-normal text-slate-500">
+          {description}
+        </span>
+      </summary>
+
+      <div className="space-y-5 p-3 sm:p-5">
+        {children}
+      </div>
+    </details>
+  );
 }
 
 export default async function IntelligencePage({
@@ -112,600 +143,630 @@ export default async function IntelligencePage({
   const params =
     await searchParams;
 
-
-  /*
-   * ------------------------------------------------
-   * MARKET UNIVERSE
-   * ------------------------------------------------
-   *
-   * The active SmartPulse market universe remains
-   * the single source of truth for markets that can
-   * be analyzed.
-   */
-
   const allowedSymbols =
     getActiveMarketSymbols();
 
-
-  /*
-   * Always provide a safe fallback.
-   */
-
-  const defaultSymbol =
-    allowedSymbols[0] ??
-    "GBP/USD";
-
   const requestedSymbol =
-    params.symbol?.trim() ??
-    defaultSymbol;
+    normalizeMarketSymbol(
+      (
+        Array.isArray(
+          params.symbol
+        )
+          ? params.symbol[0]
+          : params.symbol
+      ) ?? ""
+    );
 
-
-  const symbol =
-    allowedSymbols.includes(
-      requestedSymbol
-    )
-      ? requestedSymbol
-      : defaultSymbol;
-
-
-  /*
-   * ------------------------------------------------
-   * LOAD INTELLIGENCE
-   * ------------------------------------------------
-   *
-   * The watchlist is a preference, not a restriction.
-   *
-   * SmartPulse can therefore:
-   *
-   * 1. Analyze the requested market.
-   * 2. Respect the trader's watchlist.
-   * 3. Discover stronger opportunities outside it.
-   */
+  // Explicitly requested invalid markets must not silently become GBP/USD.
+  const symbol = requestedSymbol || allowedSymbols[0] || "GBP/USD";
 
   let intelligence:
     Awaited<
       ReturnType<
-        typeof LoadMarketIntelligence.execute
+        typeof LoadProtectedMarketIntelligence.execute
       >
     > | null = null;
 
-
   let marketDataError:
-    MarketDataError | null = null;
+    MarketDataError | null =
+    null;
 
+  let accessError:
+    EntitlementAccessError | null =
+    null;
 
   try {
     intelligence =
-      await LoadMarketIntelligence.execute(
+      await LoadProtectedMarketIntelligence.execute(
         symbol,
         profile.favorite_markets
       );
-
-  } catch (error) {
-
+  } catch (caught) {
     if (
-      error instanceof
+      caught instanceof
+      EntitlementAccessError
+    ) {
+      accessError =
+        caught;
+    } else if (
+      caught instanceof
       MarketDataError
     ) {
       marketDataError =
-        error;
-
+        caught;
     } else {
-      throw error;
+      throw caught;
     }
   }
 
-
-  /*
-   * ------------------------------------------------
-   * LIVE INTELLIGENCE
-   * ------------------------------------------------
-   *
-   * Only pass complete intelligence to the
-   * MarketIntelligence component.
-   *
-   * Opportunity is included because it is already
-   * calculated by the application layer and should
-   * not be recalculated inside the UI.
-   */
-
-  const liveIntelligence =
-    intelligence &&
-    !intelligence.marketClosed &&
-    intelligence.setup &&
-    intelligence.opportunity &&
-    intelligence.focus &&
-    intelligence.decision &&
-    intelligence.tradeJournal
-
-      ? {
-          symbol:
-            intelligence.symbol,
-
-          setup:
-            intelligence.setup,
-
-          opportunity:
-            intelligence.opportunity,
-
-          focus:
-            intelligence.focus,
-
-          decision:
-            intelligence.decision,
-
-          marketSelection:
-            intelligence.marketSelection,
-          
-          aiBrief:
-            intelligence.aiBrief,
-
-          tradeJournal:
-            intelligence.tradeJournal,
-        }
-
-      : null;
-
-    const macroAnalysis =
-      await LoadMacroIntelligence.execute();
-    const liquidityAnalysis =
-      await LoadLiquidityIntelligence.execute(
-        symbol,
-        "15min"
-    );
-
-    const macroContext =
-      await LoadMacroContext.execute();
-
-    const regime =
-      await LoadMarketRegime.execute();
-    
-    const confluence =
-      liveIntelligence
-        ? LoadConfluenceMatrix.execute(
-            liveIntelligence.focus,
-            liquidityAnalysis,
-            regime,
-            macroContext
-         )
-         : null;
-
-  /*
-   * ------------------------------------------------
-   * DISCOVERY CONTEXT
-   * ------------------------------------------------
-   *
-   * Determine whether the currently inspected
-   * market is the opportunity SmartPulse discovered
-   * outside the trader's watchlist.
-   */
-
-  const selectedCandidate =
-    intelligence?.marketSelection
-      ?.bestOpportunity ??
+  const setup =
+    intelligence?.setup ??
     null;
 
+  const journal =
+    intelligence?.tradeJournal ??
+    null;
 
-  const isCurrentDiscovery =
-    selectedCandidate?.source ===
-      "discovery" &&
-    selectedCandidate.opportunity
-      .symbol ===
-      intelligence?.symbol;
+  const live =
+    Boolean(
+      intelligence &&
+        !intelligence.marketClosed &&
+        setup &&
+        journal &&
+        intelligence.decision &&
+        intelligence.opportunity
+    );
 
-
-  /*
-   * Determine whether the currently inspected
-   * market is already on the trader's watchlist.
-   */
-
-  const isCurrentWatchlist =
+  const watched =
     profile.favorite_markets
       .map(
-        (market) =>
-          market
-            .trim()
-            .toUpperCase()
+        normalizeMarketSymbol
       )
       .includes(
-        intelligence?.symbol
-          ?.trim()
-          .toUpperCase() ?? ""
+        symbol
       );
-
 
   return (
     <DashboardShell
       profile={profile}
     >
-      <div className="space-y-6">
+      <div className="space-y-7">
+        <PageHeading
+          eyebrow="Your research desk"
+          title="Pulse Intelligence"
+          description="Start with the market story. Check the evidence. Decide what deserves your attention."
+          actions={
+            <Link
+              className="sp-button-secondary"
+              href="/journal"
+            >
+              <BookOpen
+                size={16}
+              />
 
+              Trading journal
+            </Link>
+          }
+        />
 
-        {/* -----------------------------------------
-            PAGE HEADER
-        ----------------------------------------- */}
+        {!accessError && (
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <nav aria-label="Select market" className="w-full space-y-3">
+              {Object.entries(getActiveMarketGroups()).map(([group, markets]) => (
+                <div key={group} className="space-y-2">
+                  <p className="text-xs font-medium uppercase tracking-wide text-slate-500">{group}</p>
+                  <div className="flex flex-wrap gap-2">
+                    {markets.map(market => (
+                      <Link
+                        key={market.id}
+                        aria-current={market.symbol === symbol ? "page" : undefined}
+                        href={"/intelligence?symbol=" + encodeURIComponent(market.symbol)}
+                        className={market.symbol === symbol ? "sp-button-primary" : "sp-button-secondary"}
+                      >
+                        {market.symbol}
+                      </Link>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </nav>
 
-        <section className="rounded-2xl border border-slate-800 bg-slate-900/60 p-6">
+            <Link
+              href="/watchlist"
+              className="inline-flex items-center gap-1 text-xs text-slate-400 hover:text-blue-300"
+            >
+              Manage watchlist
 
-          <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
-
-            <div>
-
-              <p className="text-sm uppercase tracking-[0.2em] text-blue-500">
-                SmartPulse
-              </p>
-
-
-              <h1 className="mt-2 text-3xl font-bold">
-                Pulse Intelligence
-              </h1>
-
-
-              <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-400">
-                Top-down ICT institutional analysis across H4 bias,
-                H1 dealing range, M15 liquidity engineering and
-                execution readiness.
-              </p>
-
-            </div>
-
-
-            {liveIntelligence && (
-
-              <div className="flex flex-wrap gap-2">
-
-                {isCurrentDiscovery && (
-                  <span className="rounded-full border border-blue-800/60 bg-blue-950/40 px-3 py-1.5 text-xs font-medium text-blue-300">
-                    SmartPulse Discovery
-                  </span>
-                )}
-
-
-                {isCurrentWatchlist && (
-                  <span className="rounded-full border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs font-medium text-slate-300">
-                    On Watchlist
-                  </span>
-                )}
-
-              </div>
-
-            )}
-
+              <ChevronRight
+                size={14}
+              />
+            </Link>
           </div>
-
-        </section>
-
-
-        {/* -----------------------------------------
-            MARKET BROWSER
-        ----------------------------------------- */}
-        <MarketBrowser selected={symbol} />
-
-        <section>
-
-          <div className="mb-3 flex items-center justify-between">
-
-            <div>
-
-              <p className="text-xs uppercase tracking-[0.18em] text-slate-500">
-                Markets
-              </p>
-
-
-              <p className="mt-1 text-sm text-slate-400">
-                Select a market to inspect its
-                institutional intelligence.
-              </p>
-
-            </div>
-
-          </div>
-
-
-          <div className="flex flex-wrap gap-2">
-
-            {allowedSymbols.map(
-              (market) => (
-
-                <Link
-                  key={market}
-                  href={`/intelligence?symbol=${encodeURIComponent(
-                    market
-                  )}`}
-                  className={
-                    market === symbol
-                      ? "rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white"
-                      : "rounded-lg border border-slate-800 bg-slate-900 px-4 py-2 text-sm text-slate-400 transition hover:border-blue-700 hover:text-white"
-                  }
-                >
-                  {market}
-                </Link>
-
-              )
-            )}
-
-          </div>
-
-        </section>
-
-
-        {/* -----------------------------------------
-            DISCOVERY NOTICE
-        ----------------------------------------- */}
-
-        {liveIntelligence &&
-          isCurrentDiscovery && (
-
-          <section className="rounded-2xl border border-blue-900/60 bg-gradient-to-br from-blue-950/30 via-slate-900 to-slate-950 p-6">
-
-            <div className="flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
-
-              <div>
-
-                <p className="text-xs uppercase tracking-[0.2em] text-blue-400">
-                  SmartPulse Discovery
-                </p>
-
-
-                <h2 className="mt-2 text-2xl font-semibold">
-                  {liveIntelligence.symbol} deserves your attention
-                </h2>
-
-
-                <p className="mt-2 max-w-3xl text-sm leading-6 text-slate-400">
-                  This market is not currently on your
-                  watchlist, but SmartPulse identified
-                  a stronger opportunity here.
-                </p>
-
-              </div>
-
-
-              <div className="rounded-xl border border-blue-900/50 bg-slate-950/70 px-6 py-4">
-
-                <p className="text-xs uppercase tracking-wider text-slate-500">
-                  Discovery Score
-                </p>
-
-
-                <p className="mt-1 text-3xl font-bold text-blue-400">
-                  {
-                    selectedCandidate?.score ??
-                    liveIntelligence.focus?.score ??
-                    0
-                  }
-                </p>
-
-              </div>
-
-            </div>
-
-          </section>
-
         )}
 
-
-        {/* -----------------------------------------
-            PROVIDER ERROR
-        ----------------------------------------- */}
-
-        {marketDataError ? (
-
-          <div
-            role="alert"
-            className="rounded-xl border border-amber-800 bg-amber-950/30 p-6"
+        {accessError ? (
+          <section
+            role="status"
+            className="sp-panel"
           >
+            <div className="max-w-2xl">
+              <p className="text-xs font-semibold uppercase tracking-widest text-blue-400">
+                Pulse Intelligence
+              </p>
 
-            <div className="space-y-2">
-
-              <h2 className="text-lg font-semibold text-amber-400">
-                Live Market Data Temporarily Unavailable
+              <h2 className="mt-3 text-2xl font-semibold text-slate-100">
+                Full Pulse Intelligence requires Pro access
               </h2>
 
+              {accessError.entitlement
+                .trialExpired ? (
+                <>
+                  <p className="mt-4 text-sm leading-7 text-slate-300">
+                    Your Pro trial has ended.
+                    Full multi-timeframe
+                    institutional analysis is
+                    no longer available on
+                    your current access level.
+                  </p>
 
-              <p className="text-sm text-amber-200/80">
-                SmartPulse could not retrieve the
-                current market data for{" "}
-                <span className="font-semibold text-amber-200">
-                  {symbol}
-                </span>
-                .
-              </p>
-
-
-              {marketDataError.status ===
-                429 ? (
-
-                <p className="text-sm text-amber-200/80">
-                  The market-data provider is
-                  temporarily rate-limited.
-                  SmartPulse has activated its
-                  provider cooldown to prevent
-                  unnecessary additional requests.
-                </p>
-
+                  <p className="mt-3 text-sm leading-7 text-slate-400">
+                    Your profile, preferences,
+                    trading journal, and saved
+                    account data remain
+                    available.
+                  </p>
+                </>
               ) : (
+                <>
+                  <p className="mt-4 text-sm leading-7 text-slate-300">
+                    Full H4, H1, and M15
+                    institutional analysis is
+                    available with Pro and
+                    Elite access.
+                  </p>
 
-                <p className="text-sm text-amber-200/80">
-                  The market-data provider returned
-                  a temporary error. Please try again
-                  shortly.
+                  <p className="mt-3 text-sm leading-7 text-slate-400">
+                    Your current account
+                    remains active, and your
+                    existing data has not been
+                    deleted or changed.
+                  </p>
+                </>
+              )}
+            </div>
+          </section>
+        ) : (
+          <>
+            <section className="sp-panel !bg-gradient-to-br from-blue-950/40 via-slate-900/50 to-slate-950">
+              <div className="flex flex-wrap items-start justify-between gap-4">
+                <div>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <h2 className="text-3xl font-semibold tracking-tight">
+                      {symbol}
+                    </h2>
+
+                    {watched && (
+                      <span className="sp-badge">
+                        On watchlist
+                      </span>
+                    )}
+                  </div>
+
+                  <p className="mt-2 text-sm text-slate-400">
+                    H4 context
+
+                    <span className="px-2 text-slate-600">
+                      /
+                    </span>
+
+                    H1 structure
+
+                    <span className="px-2 text-slate-600">
+                      /
+                    </span>
+
+                    M15 execution
+                  </p>
+                </div>
+
+                {journal && (
+                  <Link
+                    className="sp-button-primary"
+                    href={`/journal/new?symbol=${encodeURIComponent(
+                      symbol
+                    )}&capture=1`}
+                  >
+                    <BookOpen
+                      size={16}
+                    />
+
+                    Save to journal
+
+                    <ArrowUpRight
+                      size={15}
+                    />
+                  </Link>
+                )}
+              </div>
+
+              {intelligence &&
+                live &&
+                setup && (
+                  <>
+                    <div className="my-6 grid grid-cols-2 gap-4 lg:grid-cols-4">
+                      {[
+                        [
+                          "Setup",
+                          setup.state.replaceAll(
+                            "_",
+                            " "
+                          ),
+                        ],
+                        [
+                          "Direction",
+                          setup.direction,
+                        ],
+                        [
+                          "Focus score",
+                          intelligence.focus
+                            ? `${intelligence.focus.score} / 100`
+                            : "Unavailable",
+                        ],
+                        [
+                          "Next action",
+                          intelligence.decision
+                            ? intelligence.decision.action.replaceAll(
+                                "_",
+                                " "
+                              )
+                            : "Unavailable",
+                        ],
+                      ].map(
+                        ([
+                          label,
+                          value,
+                        ]) => (
+                          <div
+                            key={label}
+                            className="min-w-0 border-l-2 border-blue-500/30 pl-4"
+                          >
+                            <p className="text-xs text-slate-500">
+                              {label}
+                            </p>
+
+                            <p className="mt-2 text-lg font-semibold capitalize text-slate-100">
+                              {value}
+                            </p>
+                          </div>
+                        )
+                      )}
+                    </div>
+
+                    {intelligence.decision && (
+                      <p className="mb-5 max-w-4xl text-sm leading-7 text-slate-300">
+                        {
+                          intelligence
+                            .decision
+                            .message
+                        }
+                      </p>
+                    )}
+
+                    <p className="mb-5 text-xs text-slate-500">
+                      A setup is an
+                      observation. Recording
+                      an entry does not execute
+                      a trade.
+                    </p>
+                  </>
+                )}
+
+              <div className="mt-5">
+                <AnalysisFreshness
+                  generatedAt={
+                    intelligence
+                      ?.generatedAt ??
+                    null
+                  }
+                  historical={
+                    intelligence
+                      ?.marketClosed ??
+                    false
+                  }
+                />
+              </div>
+            </section>
+
+            {marketDataError ? (
+              <section
+                role="alert"
+                className="sp-notice"
+              >
+                <h2 className="font-semibold">
+                  Live Market Data Temporarily Unavailable
+                </h2>
+
+                <p className="mt-2">
+                  {marketDataError.status ===
+                  429
+                    ? "The data provider is temporarily rate-limited. Wait a moment before refreshing."
+                    : "We couldn't retrieve this market's current analysis. Try refreshing shortly."}
                 </p>
 
-              )}
+                <p className="mt-2">
+                  Your saved journal remains
+                  available.
+                </p>
+              </section>
+            ) : intelligence
+                ?.marketClosed ? (
+              <div className="space-y-5">
+                <section className="sp-panel">
+                  <h2 className="text-xl font-semibold">
+                    Market closed
+                  </h2>
 
+                  <p className="mt-3 text-sm text-slate-400">
+                    {
+                      intelligence
+                        .marketAvailability
+                        .reason
+                    }
+                  </p>
 
-              <p className="pt-2 text-xs text-slate-500">
-                {marketDataError.message}
-              </p>
+                  <p className="mt-3 text-sm text-slate-500">
+                    Next session:{" "}
+                    {
+                      intelligence
+                        .session
+                        .nextSession
+                    }
+                    . Any analysis below is
+                    a historical study
+                    snapshot.
+                  </p>
+                </section>
 
-            </div>
+                {setup && (
+                  <Evidence
+                    title="Historical market study"
+                    description="Previously generated analysis; not a current opportunity"
+                  >
+                    <InstitutionalSnapshotCard
+                      setup={setup}
+                      symbol={symbol}
+                    />
 
-          </div>
+                    {journal && (
+                      <AITradeJournalCard
+                        journal={
+                          journal
+                        }
+                      />
+                    )}
+                  </Evidence>
+                )}
+              </div>
+            ) : intelligence &&
+              live &&
+              setup &&
+              journal &&
+              intelligence.decision &&
+              intelligence.opportunity ? (
+              <>
+                {intelligence
+                  .unavailableSections
+                  .length > 0 && (
+                  <p
+                    role="status"
+                    className="sp-notice"
+                  >
+                    Temporarily unavailable:{" "}
+                    {intelligence.unavailableSections.join(
+                      ", "
+                    )}
+                    . Available analysis
+                    remains below.
+                  </p>
+                )}
 
+                {setup.chartCandles && <AnnotatedChart key={setup.symbol + setup.chartCandles.at(-1)?.timestamp} history={setup.chartCandles} symbol={setup.symbol} />}
+                <div className="grid items-start gap-5 xl:grid-cols-[1.15fr_1fr]">
+                  <ExecutionChecklistCard
+                    setup={setup}
+                  />
 
-       ) : intelligence?.marketClosed ? (
+                  <AIMarketBrief
+                    brief={
+                      intelligence.aiBrief
+                    }
+                    fallback={
+                      journal.narrative
+                    }
+                  />
+                </div>
 
-  /* ---------------------------------------
-     MARKET CLOSED + WEEKEND STUDY
-  --------------------------------------- */
+                <section className="space-y-4">
+                  <div className="flex flex-wrap items-end justify-between gap-3">
+                    <div>
+                      <h2 className="text-xl font-semibold">
+                        Explore the evidence
+                      </h2>
 
-  <div className="space-y-6">
+                      <p className="mt-1 text-sm text-slate-400">
+                        Open the detail you
+                        need, without losing
+                        the overall picture.
+                      </p>
+                    </div>
 
-    {/* Market Status Card */}
-    <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-8">
-      <div className="space-y-4">
-        <p className="text-sm uppercase tracking-[0.18em] text-blue-500">
-          Market Status
-        </p>
+                    <span className="text-xs text-slate-500">
+                      Six research sections
+                    </span>
+                  </div>
 
-        <h2 className="text-2xl font-semibold">
-          Market Closed
-        </h2>
+                  <Evidence
+                    title="01 · Structure & price delivery"
+                    description="Top-down analysis, market sequence and liquidity"
+                  >
+                    {setup.priceAction && (
+                      <PriceActionCard
+                        analysis={setup.priceAction}
+                        beginner={profile.learning_mode === "learning"}
+                      />
+                    )}
 
-        <p className="max-w-2xl text-slate-400">
-          Institutional market analysis is paused while the forex market is
-          closed.
-        </p>
+                    <TopDownAnalysisCard
+                      setup={setup}
+                    />
 
-        <div className="flex flex-wrap gap-6 pt-2">
-          <div>
-            <p className="text-xs uppercase tracking-wider text-slate-500">
-              Current Session
-            </p>
+                    <MarketStructureTimeline
+                      setup={setup}
+                    />
 
-            <p className="mt-1 font-medium text-slate-200">
-              {intelligence.session.current}
-            </p>
-          </div>
+                    {intelligence.liquidityAnalysis && (
+                      <LiquidityLadderCard
+                        analysis={
+                          intelligence
+                            .liquidityAnalysis
+                        }
+                      />
+                    )}
+                  </Evidence>
 
-          <div>
-            <p className="text-xs uppercase tracking-wider text-slate-500">
-              Next Session
-            </p>
+                  <Evidence
+                    title="02 · Setup assessment"
+                    description="The generated checklist, risk plan and coaching lesson"
+                  >
+                    <AITradeJournalCard
+                      journal={
+                        journal
+                      }
+                    />
+                  </Evidence>
 
-            <p className="mt-1 font-medium text-blue-400">
-              {intelligence.session.nextSession}
-            </p>
-          </div>
-        </div>
+                  <Evidence
+                    title="03 · Scores & decision reasoning"
+                    description="Understand the opportunity, focus score and final decision"
+                  >
+                    {intelligence.confluence && (
+                      <ConfluenceMatrixCard
+                        confluence={
+                          intelligence
+                            .confluence
+                        }
+                      />
+                    )}
 
-        {intelligence.session.nextSessionStartsAt && (
-          <p className="text-sm text-slate-500">
-            Opens at{" "}
-            {new Date(
-              intelligence.session.nextSessionStartsAt
-            ).toLocaleString()}
-          </p>
+                    {intelligence.focus ? (
+                      <MarketIntelligence
+                        symbol={symbol}
+                        setup={setup}
+                        opportunity={
+                          intelligence
+                            .opportunity
+                        }
+                        focus={
+                          intelligence.focus
+                        }
+                        decision={
+                          intelligence
+                            .decision
+                        }
+                      />
+                    ) : (
+                      <p className="sp-notice">
+                        Focus score is
+                        currently unavailable.
+                      </p>
+                    )}
+                  </Evidence>
+
+                  <Evidence
+                    title="04 · Macro & market regime"
+                    description="Calendar context and the limits of available evidence"
+                  >
+                    <p className="text-xs text-slate-500">
+                      Calendar notices:
+                      FinCal. Missing release
+                      data does not establish
+                      a directional outlook.
+                    </p>
+
+                    {intelligence.macroAnalysis && (
+                      <MacroIntelligenceCard
+                        analysis={
+                          intelligence
+                            .macroAnalysis
+                        }
+                      />
+                    )}
+
+                    {intelligence.regime && (
+                      <MarketRegimeCard
+                        regime={
+                          intelligence
+                            .regime
+                        }
+                      />
+                    )}
+
+                    {!intelligence.macroAnalysis && (
+                      <p className="sp-notice">
+                        Macro context is
+                        unavailable.
+                      </p>
+                    )}
+                  </Evidence>
+
+                  <Evidence
+                    title="05 · Mentor perspective"
+                    description="Confirmation, invalidation and the discipline behind the setup"
+                  >
+                    <AIInstitutionalMentorCard
+                      setup={setup}
+                    />
+                  </Evidence>
+
+                  <Evidence
+                    title="06 · Other opportunities"
+                    description="Compare this market with the rest of the active universe"
+                  >
+                    {intelligence.marketSelection ? (
+                      <OpportunityRankingBoard
+                        marketSelection={
+                          intelligence
+                            .marketSelection
+                        }
+                        selected={
+                          symbol
+                        }
+                      />
+                    ) : (
+                      <p className="text-sm text-slate-400">
+                        Rankings are
+                        currently
+                        unavailable.
+                      </p>
+                    )}
+                  </Evidence>
+                </section>
+              </>
+            ) : (
+              <section className="sp-panel">
+                <h2 className="text-xl font-semibold">
+                  Intelligence unavailable
+                </h2>
+
+                <p className="mt-2 text-sm text-slate-400">
+                  There is not enough
+                  verified information to
+                  analyze this market yet.
+                </p>
+              </section>
+            )}
+          </>
         )}
-      </div>
-    </div>
-
-    {/* Weekend Study Mode */}
-    {intelligence.setup && (
-      <InstitutionalSnapshotCard
-        setup={intelligence.setup}
-        symbol={intelligence.symbol}
-      />
-    )}
-
-    {!intelligence.session.isOpen && (
-      <div className="rounded-lg border border-slate-700 bg-slate-800/50 p-6">
-        <p className="pt-2 text-sm text-slate-500">
-          SmartPulse will resume institutional
-          analysis when the next trading session
-          opens.
-        </p>
-      </div>
-    )}
-  </div>
-
-
-        ) : liveIntelligence ? (
-
-          /* ---------------------------------------
-             LIVE MARKET INTELLIGENCE
-          --------------------------------------- */
-
-        <div className="space-y-6">
-
-          {liveIntelligence.marketSelection && (
-            <OpportunityRankingBoard
-              marketSelection={liveIntelligence.marketSelection}
-              selected={liveIntelligence.symbol}
-            />
-          )}
-
-          <AITradeJournalCard
-            journal={
-              liveIntelligence.tradeJournal
-            }
-          />
-
-          <TopDownAnalysisCard setup={liveIntelligence.setup} />
-          {confluence && (
-            <>
-              <MarketStructureTimeline
-                setup={liveIntelligence.setup}
-              />
-              <ConfluenceMatrixCard matrix={confluence} />
-              <ExecutionChecklistCard 
-                setup={liveIntelligence.setup} 
-              />
-              <AIInstitutionalMentorCard
-                setup={liveIntelligence.setup}
-              />
-            </>
-          )}
-          <MarketIntelligence
-            symbol={liveIntelligence.symbol}
-            setup={liveIntelligence.setup}
-            opportunity={liveIntelligence.opportunity}
-            focus={liveIntelligence.focus}
-            decision={liveIntelligence.decision}
-         />
-
-         <LiquidityLadderCard
-           analysis={liquidityAnalysis}
-         />
-
-         <MarketRegimeCard
-            regime={regime}
-         />
-
-          <MacroIntelligenceCard
-            analysis={macroAnalysis}
-         />
-
-          <AIMarketBrief
-            brief={liveIntelligence.aiBrief}
-         />
-      </div>
-
-        ) : (
-
-          /* ---------------------------------------
-             NO INTELLIGENCE
-          --------------------------------------- */
-
-          <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-8">
-
-            <h2 className="text-xl font-semibold">
-              Intelligence Unavailable
-            </h2>
-
-
-            <p className="mt-2 text-sm text-slate-400">
-              SmartPulse does not currently have
-              enough market information to generate
-              institutional intelligence for{" "}
-              {symbol}.
-            </p>
-
-          </div>
-
-        )}
-
       </div>
     </DashboardShell>
   );

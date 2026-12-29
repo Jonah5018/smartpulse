@@ -5,12 +5,28 @@ import type { MacroContext } from "@/lib/macro";
 import type {
   RegimeAnalysis,
   MarketRegime,
+  TechnicalRegimeContext,
 } from "./regime-types";
 
 export class RegimeEngine {
   static analyze(
-    macro: MacroContext
+    macro: MacroContext,
+    technical?: TechnicalRegimeContext
   ): RegimeAnalysis {
+    if (macro.confidence === 0) {
+      if (technical) {
+        return this.analyzeFromPriceStructure(technical);
+      }
+
+      return {
+        regime: "transition",
+        confidence: 0,
+        source: "unavailable",
+        title: "Market Regime Unavailable",
+        description: "There is insufficient macro data to classify the market regime.",
+        institutionalMessage: "Wait for verified data before drawing a regime conclusion.",
+      };
+    }
     const regime =
       this.classify(macro);
 
@@ -19,6 +35,8 @@ export class RegimeEngine {
 
       confidence:
         macro.confidence,
+
+      source: "macro",
 
       title:
         this.title(regime),
@@ -31,6 +49,62 @@ export class RegimeEngine {
           regime,
           macro
         ),
+    };
+  }
+
+  private static analyzeFromPriceStructure(
+    technical: TechnicalRegimeContext
+  ): RegimeAnalysis {
+    if (
+      technical.contextTrend !== "range" &&
+      technical.multiTimeframeAlignment === "aligned"
+    ) {
+      const strongMomentum =
+        Boolean(technical.displacementDetected) ||
+        technical.breakoutState === "confirmed" ||
+        technical.candlePhase === "expansion";
+
+      return {
+        regime: "trend",
+        confidence: strongMomentum ? 0.8 : 0.7,
+        source: "price_structure",
+        title: this.title("trend"),
+        description:
+          "Macro release feed is unavailable; multi-timeframe price structure indicates directional continuation.",
+        institutionalMessage:
+          "Classified from aligned multi-timeframe price structure without directional macro release figures.",
+      };
+    }
+
+    if (
+      technical.contextTrend === "range" ||
+      technical.candlePhase === "compression"
+    ) {
+      const bothRanging =
+        technical.contextTrend === "range" &&
+        technical.candlePhase === "compression";
+
+      return {
+        regime: "range",
+        confidence: bothRanging ? 0.7 : 0.65,
+        source: "price_structure",
+        title: this.title("range"),
+        description:
+          "Macro release feed is unavailable; price structure indicates balanced range rotation.",
+        institutionalMessage:
+          "Classified from higher-timeframe range boundaries without directional macro release figures.",
+      };
+    }
+
+    return {
+      regime: "transition",
+      confidence: 0.55,
+      source: "price_structure",
+      title: this.title("transition"),
+      description:
+        "Macro release feed is unavailable; timeframes are mixed or transitioning between regimes.",
+      institutionalMessage:
+        "Classified from multi-timeframe price structure; wait for clearer structural alignment.",
     };
   }
 

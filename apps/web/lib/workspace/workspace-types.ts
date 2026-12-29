@@ -1,15 +1,15 @@
 import type { User } from "@supabase/supabase-js";
 
+import type {
+  EntitlementStatus,
+  SubscriptionPlan,
+} from "@/lib/billing/entitlement";
 import type { TraderProfile } from "@/lib/profiles";
 
 export interface WorkspaceSubscription {
-  plan: "trial" | "starter" | "pro" | "elite";
+  plan: SubscriptionPlan;
 
-  status:
-    | "active"
-    | "trial"
-    | "expired"
-    | "cancelled";
+  status: EntitlementStatus;
 }
 
 export interface WorkspacePermissions {

@@ -1,11 +1,8 @@
-import {
-  MarketService,
-  MockMarketProvider,
-} from "@/lib/market";
+import { scheduledScanSymbols } from "@/lib/market-scanner/scan-schedule";
+import { findInstrument } from "@/lib/market/market-universe";
+import { MarketService } from "@/lib/market";
+import { MarketSessionService } from "@/lib/market-session";
 
-import type {
-  MarketType,
-} from "@/lib/market";
 
 import type {
   MarketQuote,
@@ -33,15 +30,12 @@ import {
 
 import {
   MarketDataError,
+  type LiveMarketQuote,
 } from "@/lib/providers/market-data";
 
 import {
   MarketScannerService,
 } from "@/lib/market-scanner";
-
-import {
-  getActiveMarketSymbols,
-} from "@/lib/market/market-universe";
 
 import {
   MarketSelectionService,
@@ -52,11 +46,8 @@ export class LoadMarketPulse {
   static async execute(
     watchlist: string[] = []
   ) {
-    const provider =
-      new MockMarketProvider();
-
     const symbols =
-      getActiveMarketSymbols();
+      scheduledScanSymbols();
 
 
     /*
@@ -66,7 +57,7 @@ export class LoadMarketPulse {
      */
 
     const session =
-      await provider.getSessionStatus();
+      MarketSessionService.current();
 
 
     /*
@@ -80,6 +71,18 @@ export class LoadMarketPulse {
      * It does NOT create an independent provider
      * request pipeline.
      */
+
+    if (symbols.length === 0) {
+      return {
+        quotes: [], pulse: MarketService.buildPulse([], session), session,
+        marketScan: [], opportunities: {}, focusScores: [], topFocus: null,
+        decisions: {}, marketSelection: MarketSelectionService.select(watchlist, {}),
+        dataStatus: {
+          available: false, provider: "twelve-data", status: null, retryable: false,
+          message: "Markets are closed. Live analysis resumes with the next trading session.",
+        },
+      };
+    }
 
     let marketScan = [];
 
@@ -166,6 +169,7 @@ export class LoadMarketPulse {
      */
 
     let quotes: MarketQuote[] = [];
+    let priceQuotes: LiveMarketQuote[] = [];
 
     try {
       const liveQuotes =
@@ -173,6 +177,8 @@ export class LoadMarketPulse {
           symbols
         );
 
+
+      priceQuotes = liveQuotes.filter((quote) => Number.isFinite(quote.price) && Number.isFinite(quote.changePercent));
 
       const normalizedQuotes =
         liveQuotes
@@ -192,14 +198,7 @@ export class LoadMarketPulse {
               }
 
 
-              const marketType =
-                (
-                  quote.symbol ===
-                  "XAU/USD"
-                    ? "commodity"
-                    : "forex"
-                ) as MarketType;
-
+              const marketType = findInstrument(quote.symbol)?.type ?? "forex";
 
               return {
                 symbol:
@@ -308,13 +307,12 @@ export class LoadMarketPulse {
      * MARKET PULSE
      * ------------------------------------------------
      *
-     * The pulse is now calculated only from quotes
-     * that contain a real bid and ask.
+     * Price movement drives the pulse independently of executable spreads.
      */
 
     const pulse =
       MarketService.buildPulse(
-        quotes,
+        priceQuotes,
         session
       );
 
@@ -334,7 +332,7 @@ export class LoadMarketPulse {
     try {
       const analysisEntries =
         await Promise.all(
-          symbols.map(
+          symbols.slice(0, 1).map(
             async (symbol) => {
               const setup =
                 await InstitutionalSetupService.current(
@@ -508,7 +506,7 @@ export class LoadMarketPulse {
 
         dataStatus: {
           available:
-            quotes.length > 0,
+            priceQuotes.length > 0,
 
           provider:
             "twelve-data",
@@ -518,9 +516,9 @@ export class LoadMarketPulse {
           retryable: false,
 
           message:
-            quotes.length > 0
-              ? "Live market data is available."
-              : "Live market data is temporarily incomplete because valid bid/ask quotes are unavailable.",
+            priceQuotes.length > 0
+              ? "Live analysis covers the current scan window. Missing quotes and bid/ask spreads remain unavailable."
+              : "Live market prices are temporarily unavailable.",
         },
       };
 
