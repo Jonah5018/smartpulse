@@ -11,7 +11,7 @@ export default async function NewEntryPage({ searchParams }: { searchParams: Pro
   const { profile } = await requireTrader();
   const params = await searchParams;
   const symbol = normalizeMarketSymbol((params.symbol ?? "").slice(0,20));
-  const cached = symbol ? AnalysisCacheService.get(symbol) : null;
+  const cached = symbol ? await AnalysisCacheService.get(symbol) : null;
   const journal = cached?.tradeJournal;
   return <DashboardShell profile={profile}><div className="mx-auto max-w-5xl space-y-7"><Link className="text-sm text-slate-400 hover:text-white" href="/journal">← Back to journal</Link><PageHeading eyebrow="Trading journal" title="Capture a decision" description="Save an idea today. Add execution details and a lesson when you are ready." />
     {cached && <p className="sp-notice">Analysis available from {new Date(cached.generatedAt).toUTCString()}. Prefilled prices are analysis levels; confirm your own execution details before marking a trade open or closed.</p>}

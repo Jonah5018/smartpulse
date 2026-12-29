@@ -73,7 +73,7 @@ export class LoadMarketIntelligence {
     // Study snapshots have a separate lifetime from live analysis. Check the
     // market calendar before consulting either cache or requesting providers.
     if (!availability.isOpen) {
-      const snapshot = AnalysisCacheService.get(normalizedSymbol);
+      const snapshot = await AnalysisCacheService.get(normalizedSymbol);
       return snapshot ? { ...result, ...snapshot } : result;
     }
 
@@ -111,7 +111,7 @@ export class LoadMarketIntelligence {
   }
 
   private static async analyze(symbol: string): Promise<AnalysisSnapshot> {
-    const cached = AnalysisCacheService.getLive(symbol);
+    const cached = await AnalysisCacheService.getLive(symbol);
     if (cached) return cached;
 
     const setup = await InstitutionalSetupService.current(symbol, "15min", 200);
@@ -129,7 +129,7 @@ export class LoadMarketIntelligence {
       decision: DecisionService.evaluate(setup),
       tradeJournal: TradeJournalService.fromInstitutionalSetup(setup),
     };
-    AnalysisCacheService.save(snapshot);
+    await AnalysisCacheService.save(snapshot);
     return snapshot;
   }
 

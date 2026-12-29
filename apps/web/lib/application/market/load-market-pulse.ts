@@ -1,9 +1,7 @@
 import { scheduledScanSymbols } from "@/lib/market-scanner/scan-schedule";
 import { findInstrument } from "@/lib/market/market-universe";
-import {
-  MarketService,
-  MockMarketProvider,
-} from "@/lib/market";
+import { MarketService } from "@/lib/market";
+import { MarketSessionService } from "@/lib/market-session";
 
 
 import type {
@@ -48,9 +46,6 @@ export class LoadMarketPulse {
   static async execute(
     watchlist: string[] = []
   ) {
-    const provider =
-      new MockMarketProvider();
-
     const symbols =
       scheduledScanSymbols();
 
@@ -62,7 +57,7 @@ export class LoadMarketPulse {
      */
 
     const session =
-      await provider.getSessionStatus();
+      MarketSessionService.current();
 
 
     /*

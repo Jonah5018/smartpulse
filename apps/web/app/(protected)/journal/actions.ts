@@ -27,7 +27,7 @@ export async function saveEntry(id: string | null, _previous: FormState, form: F
     } else {
       let snapshot: JournalSnapshot | null = null;
       if (form.get("capture_analysis") === "on") {
-        const cached = AnalysisCacheService.get(input.symbol);
+        const cached = await AnalysisCacheService.get(input.symbol);
         if (!cached) throw new Error("No analysis snapshot is available. Open this market in Intelligence, or uncheck Include analysis to save a manual entry.");
         snapshot = { generatedAt: cached.generatedAt, journal: cached.tradeJournal, focusScore: cached.focus?.score ?? null };
       }

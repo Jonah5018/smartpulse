@@ -125,7 +125,7 @@ export async function submitPaper(
           "A fresh reference quote is unavailable. No paper trade was created.",
       };
     const entry = quote.price;
-    const snapshot = AnalysisCacheService.getLive(instrument.symbol);
+    const snapshot = await AnalysisCacheService.getLive(instrument.symbol);
     const qualification = qualifySetup(
       snapshot?.setup ?? null,
       snapshot?.generatedAt ?? null,

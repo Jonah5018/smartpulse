@@ -29,21 +29,34 @@ describe("shared market repository", () => {
     expect(fetch).toHaveBeenCalledTimes(4);
   });
 
-  it("shares overlapping quote baskets and keeps failures missing", async () => {
-    const fetch = vi.spyOn(MarketDataService, "quotes").mockImplementation(async symbols => {
-      if (symbols[0] === "ETH/USD") throw new MarketDataError("Unavailable");
-      return [{ symbol: symbols[0], name: symbols[0], price: 100, changePercent: 1,
-        bid: null, ask: null, timestamp: new Date().toISOString() }];
+  it("batches quote baskets, shares overlapping in-flight symbols, and keeps failures missing", async () => {
+    const fetch = vi.spyOn(MarketDataService, "quotes").mockImplementation(async (symbols) => {
+      if (symbols.every((symbol) => symbol === "ETH/USD")) {
+        throw new MarketDataError("Unavailable");
+      }
+      return symbols
+        .filter((symbol) => symbol !== "ETH/USD")
+        .map((symbol) => ({
+          symbol,
+          name: symbol,
+          price: 100,
+          changePercent: 1,
+          bid: null,
+          ask: null,
+          timestamp: new Date().toISOString(),
+        }));
     });
     const [first, second] = await Promise.all([
       MarketRepository.getQuotes(["GBPUSD", "EURUSD"]),
       MarketRepository.getQuotes(["GBP/USD", "ETHUSD"]),
     ]);
-    expect(first).toHaveLength(2);
-    expect(second.map(item => item.symbol)).toEqual(["GBP/USD"]);
-    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(first.map((item) => item.symbol)).toEqual(["GBP/USD", "EUR/USD"]);
+    expect(second.map((item) => item.symbol)).toEqual(["GBP/USD"]);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(fetch).toHaveBeenNthCalledWith(1, ["GBP/USD", "EUR/USD"]);
+    expect(fetch).toHaveBeenNthCalledWith(2, ["ETH/USD"]);
     await MarketRepository.getQuotes(["GBPUSD"]);
-    expect(fetch).toHaveBeenCalledTimes(3);
+    expect(fetch).toHaveBeenCalledTimes(2);
   });
 
   it("does not cache provider failures or admit unsupported instruments", async () => {
