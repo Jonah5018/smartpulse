@@ -37,7 +37,7 @@ export class WorkspaceService {
       workspace.subscription.status ===
         "active" ||
       workspace.subscription.status ===
-        "trial"
+        "trialing"
     );
   }
 
@@ -58,8 +58,8 @@ export class WorkspaceService {
     workspace: TraderWorkspace
   ): boolean {
     return (
-      workspace.subscription.plan ===
-      "trial"
+      workspace.subscription.status ===
+      "trialing"
     );
   }
 }

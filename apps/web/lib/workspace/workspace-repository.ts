@@ -43,8 +43,8 @@ export class WorkspaceRepository {
 
     const subscription: WorkspaceSubscription =
       {
-        plan: "trial",
-        status: "trial",
+        plan: "pro",
+        status: "trialing",
       };
 
     const permissions: WorkspacePermissions =

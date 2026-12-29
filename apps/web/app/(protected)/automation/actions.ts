@@ -1,7 +1,10 @@
 "use server";
 import { revalidatePath } from "next/cache";
 import { tradingActor, tradingAdmin, paperEnabled } from "@/lib/trading/server";
-import { findInstrument } from "@/lib/market/market-universe";
+import {
+  findInstrument,
+  getPaperEligibleMarketSymbols,
+} from "@/lib/market/market-universe";
 import { MarketRepository } from "@/lib/repositories/market";
 import { MarketAvailabilityService } from "@/lib/market-session/market-availability-service";
 import { monitorPaperAccount } from "@/lib/trading/monitor";
@@ -44,19 +47,26 @@ export async function configurePaper(
         success: "Emergency stop active. Existing positions remain monitored.",
       };
     }
-    const symbols = form.getAll("symbols").map(String);
+    const eligibleSymbols = new Set(getPaperEligibleMarketSymbols());
+    const resolvedSymbols = form.getAll("symbols").map((value) => {
+      const instrument = findInstrument(String(value));
+      return instrument?.enabled && eligibleSymbols.has(instrument.symbol)
+        ? instrument.symbol
+        : null;
+    });
     const risk = Number(form.get("risk_percent"));
     if (
       !Number.isFinite(risk) ||
       risk < 0.1 ||
       risk > 1 ||
-      !symbols.length ||
-      symbols.length > 8 ||
-      symbols.some((symbol) => findInstrument(symbol)?.quoteAsset !== "USD")
+      !resolvedSymbols.length ||
+      resolvedSymbols.length > eligibleSymbols.size ||
+      resolvedSymbols.some((symbol) => symbol === null)
     )
       return {
-        error: "Choose 1–8 USD-quoted markets and a risk between 0.1% and 1%.",
+        error: `Choose 1–${eligibleSymbols.size} USD-quoted markets and a risk between 0.1% and 1%.`,
       };
+    const symbols = [...new Set(resolvedSymbols as string[])];
     const { error } = await admin.rpc("configure_paper_account", {
       p_user: user.id,
       p_enabled: enabled,
@@ -85,8 +95,9 @@ export async function submitPaper(
       return { error: "Paper entries are disabled by the deployment." };
     if (form.get("consent") !== "on")
       return { error: "Confirm this is a synthetic paper rehearsal." };
+    const eligibleSymbols = new Set(getPaperEligibleMarketSymbols());
     const instrument = findInstrument(String(form.get("symbol")));
-    if (!instrument?.enabled || instrument.quoteAsset !== "USD")
+    if (!instrument?.enabled || !eligibleSymbols.has(instrument.symbol))
       return { error: "Choose a supported USD-quoted paper market." };
     if (!MarketAvailabilityService.current(instrument.symbol).isOpen)
       return { error: "This market is currently closed." };

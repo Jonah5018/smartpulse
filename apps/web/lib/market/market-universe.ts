@@ -364,6 +364,14 @@ export function getActiveMarketSymbols(): string[] {
   return getActiveMarketUniverse().map((instrument) => instrument.symbol);
 }
 
+// Paper trading currently accounts in synthetic USD units (1 USD per price point),
+// so only enabled USD-quoted instruments are eligible until FX conversion exists.
+export function getPaperEligibleMarketSymbols(): string[] {
+  return getActiveMarketUniverse()
+    .filter((instrument) => instrument.quoteAsset === "USD")
+    .map((instrument) => instrument.symbol);
+}
+
 export function getMarketsByType(type: MarketType): MarketInstrument[] {
   return getActiveMarketUniverse().filter((instrument) => instrument.type === type);
 }

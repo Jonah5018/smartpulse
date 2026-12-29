@@ -1,6 +1,7 @@
 import { getActiveMarketUniverse } from "@/lib/market/market-universe";
+import { SUBSCRIPTION_PLAN_VALUES } from "@/lib/billing/entitlement";
 import { canAccessMarket } from "@/lib/billing/market-access";
-import type { MarketInstrument, SubscriptionPlan } from "./types";
+import type { MarketInstrument } from "./types";
 
 // Compatibility projection for onboarding; no separate instrument definitions.
 export const MARKET_REGISTRY: MarketInstrument[] = getActiveMarketUniverse().map(
@@ -20,11 +21,8 @@ export const MARKET_REGISTRY: MarketInstrument[] = getActiveMarketUniverse().map
     tradingSessions: [],
     tradingDays:
       instrument.assetClass === "crypto" ? [0, 1, 2, 3, 4, 5, 6] : [1, 2, 3, 4, 5],
-    supportedPlans: (["starter", "pro", "elite"] as SubscriptionPlan[]).filter((plan) =>
-      canAccessMarket(
-        plan === "starter" ? "basic" : plan === "trial" ? "none" : plan,
-        instrument.id,
-      ),
+    supportedPlans: SUBSCRIPTION_PLAN_VALUES.filter((plan) =>
+      canAccessMarket(plan, instrument.id),
     ),
     trialEnabled: false,
     pulseModules: ["technical", "liquidity"],

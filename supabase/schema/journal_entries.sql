@@ -1,5 +1,6 @@
--- Journal storage. Apply to the SmartPulse database, not another project.
--- This change adds one table and its policies; existing tables are unchanged.
+-- Reference copy of the initial Journal storage DDL.
+-- Canonical migration: supabase/migrations/20260930000000_create_journal_entries.sql.
+-- Apply migrations rather than executing this file directly on new environments.
 begin;
 create table public.journal_entries (
   id uuid primary key default gen_random_uuid(),

@@ -6,16 +6,9 @@ import {
   closePaper,
   refreshPaper,
 } from "@/app/(protected)/automation/actions";
-const symbols = [
-  "EUR/USD",
-  "GBP/USD",
-  "AUD/USD",
-  "NZD/USD",
-  "XAU/USD",
-  "XAG/USD",
-  "BTC/USD",
-  "ETH/USD",
-];
+import { getPaperEligibleMarketSymbols } from "@/lib/market/market-universe";
+
+const symbols = getPaperEligibleMarketSymbols();
 export function PaperSettings({
   account,
   available,

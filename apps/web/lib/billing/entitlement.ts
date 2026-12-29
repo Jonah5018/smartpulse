@@ -1,9 +1,13 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 
+export const SUBSCRIPTION_PLAN_VALUES = [
+  "basic",
+  "pro",
+  "elite",
+] as const;
+
 export type SubscriptionPlan =
-  | "basic"
-  | "pro"
-  | "elite";
+  (typeof SUBSCRIPTION_PLAN_VALUES)[number];
 
 export type EntitlementStatus =
   | "trialing"

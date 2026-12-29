@@ -1,3 +1,7 @@
+import type { SubscriptionPlan } from "@/lib/billing/entitlement";
+
+export type { SubscriptionPlan };
+
 export type AssetClass =
   | "forex"
   | "metal"
@@ -19,12 +23,6 @@ export type TradingSession =
   | "tokyo"
   | "london"
   | "new-york";
-
-export type SubscriptionPlan =
-  | "trial"
-  | "starter"
-  | "pro"
-  | "elite";
 
 export interface MarketInstrument {
   symbol: string;
