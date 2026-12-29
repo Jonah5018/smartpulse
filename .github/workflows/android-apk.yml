@@ -1,0 +1,87 @@
+name: Android Debug APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      server_url:
+        description: "SmartPulse live server URL (defaults to CAPACITOR_SERVER_URL repo variable or https://smartpulse.vercel.app)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build-android-apk:
+    name: Build Android Debug APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: apps/mobile/package-lock.json
+
+      - name: Set up JDK 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "21"
+          cache: "gradle"
+
+      - name: Resolve Capacitor server URL
+        id: server
+        shell: bash
+        env:
+          INPUT_URL: ${{ inputs.server_url }}
+          VAR_URL: ${{ vars.CAPACITOR_SERVER_URL }}
+        run: |
+          URL="${INPUT_URL:-${VAR_URL:-https://smartpulse.vercel.app}}"
+          if [[ ! "$URL" =~ ^https?:// ]]; then
+            echo "::error::CAPACITOR_SERVER_URL must start with https:// or http:// (got: $URL)"
+            exit 1
+          fi
+          echo "url=$URL" >> "$GITHUB_OUTPUT"
+          echo "Using CAPACITOR_SERVER_URL=$URL"
+
+      - name: Install mobile dependencies
+        working-directory: apps/mobile
+        run: npm ci
+
+      - name: Sync Capacitor Android project
+        working-directory: apps/mobile
+        env:
+          CAPACITOR_SERVER_URL: ${{ steps.server.outputs.url }}
+        run: npx cap sync android
+
+      - name: Grant execute permission for Gradle wrapper
+        working-directory: apps/mobile/android
+        run: chmod +x gradlew
+
+      - name: Assemble Android Debug APK
+        working-directory: apps/mobile/android
+        run: ./gradlew assembleDebug
+
+      - name: Verify APK output
+        working-directory: apps/mobile/android
+        run: |
+          APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
+          if [[ ! -f "$APK_PATH" ]]; then
+            echo "::error::Expected APK not found at $APK_PATH"
+            exit 1
+          fi
+          ls -lh "$APK_PATH"
+
+      - name: Upload Debug APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: smartpulse-android-debug-apk
+          path: apps/mobile/android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 14
+          if-no-files-found: error

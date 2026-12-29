@@ -11,3 +11,7 @@ supabase/.temp/
 
 .vscode/
 .idea/
+
+# Android / Capacitor local build outputs
+*.apk
+local.properties
