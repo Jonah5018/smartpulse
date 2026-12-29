@@ -13,11 +13,10 @@ import { AIIntelligenceService } from "@/lib/ai/intelligence";
 import { AnalysisCacheService, type AnalysisSnapshot } from "@/lib/analysis-cache";
 import { TradeJournalService } from "@/lib/trade-journal";
 import { LoadMacroIntelligence } from "@/lib/application/macro/load-macro-intelligence";
-import { LoadLiquidityIntelligence } from "@/lib/application/liquidity/load-liquidity-intelligence";
-import { LoadConfluenceMatrix } from "@/lib/application/confluence/load-confluence-matrix";
 import { MacroContextBuilder, type MacroAnalysisResult } from "@/lib/macro";
 import { RegimeEngine, type RegimeAnalysis } from "@/lib/market-regime";
-import type { LiquidityAnalysis } from "@/lib/liquidity";
+import type { LiquidityAnalysis } from "@/lib/institutional/liquidity";
+import type { ConfluenceResult } from "@/lib/institutional/confluence";
 
 export interface MarketIntelligenceResult {
   symbol: string;
@@ -33,7 +32,7 @@ export interface MarketIntelligenceResult {
   macroAnalysis: MacroAnalysisResult | null;
   liquidityAnalysis: LiquidityAnalysis | null;
   regime: RegimeAnalysis | null;
-  confluence: ReturnType<typeof LoadConfluenceMatrix.execute> | null;
+  confluence: ConfluenceResult | null;
   unavailableSections: string[];
   marketClosed: boolean;
   marketAvailability: ReturnType<typeof MarketAvailabilityService.current>;
@@ -138,31 +137,39 @@ export class LoadMarketIntelligence {
     result: MarketIntelligenceResult,
     snapshot: AnalysisSnapshot
   ): Promise<void> {
-    const [macro, liquidity] = await Promise.allSettled([
-      LoadMacroIntelligence.execute(),
-      LoadLiquidityIntelligence.execute(snapshot.symbol, "15min"),
-    ]);
+    // Drive Liquidity Ladder and Confluence Matrix from the single canonical setup.
+    result.liquidityAnalysis = snapshot.setup.liquidity;
+    result.confluence = snapshot.setup.confluence;
 
-    if (liquidity.status === "fulfilled") {
-      result.liquidityAnalysis = liquidity.value;
-    } else {
-      result.unavailableSections.push("Liquidity ladder");
-    }
+    const technicalRegime = {
+      contextTrend: snapshot.setup.contextTrend,
+      marketStructure: snapshot.setup.marketStructure,
+      multiTimeframeAlignment: snapshot.setup.multiTimeframeAlignment,
+      candlePhase: snapshot.setup.priceAction?.candleContext.phase,
+      breakoutState: snapshot.setup.priceAction?.breakout.state,
+      displacementDetected: snapshot.setup.displacement?.detected ?? false,
+    };
+
+    const [macro] = await Promise.allSettled([
+      LoadMacroIntelligence.execute(),
+    ]);
 
     if (macro.status === "rejected") {
       result.unavailableSections.push("Macro context and AI brief");
+      const emptyMacro = MacroContextBuilder.build({
+        insights: [],
+        overallBias: "neutral",
+        confidence: 0,
+        generatedAt: new Date(),
+      });
+      result.regime = RegimeEngine.analyze(emptyMacro, technicalRegime);
       return;
     }
 
-    // Reuse one macro result for the prompt, regime, and confluence matrix.
+    // Reuse one macro result for the AI brief and regime (with structural fallback).
     result.macroAnalysis = macro.value;
     const macroContext = MacroContextBuilder.build(macro.value);
-    result.regime = RegimeEngine.analyze(macroContext);
-    if (snapshot.focus && result.liquidityAnalysis) {
-      result.confluence = LoadConfluenceMatrix.execute(
-        snapshot.focus, result.liquidityAnalysis, result.regime, macroContext
-      );
-    }
+    result.regime = RegimeEngine.analyze(macroContext, technicalRegime);
 
     result.aiBrief = await AIIntelligenceService.generateBrief(snapshot.setup, macro.value)
       .catch(() => {

@@ -1136,9 +1136,20 @@ export class InstitutionalSetupEngine {
 
     if (
       multiTimeframe.alignment ===
-        "weak" ||
+      "countertrend"
+    ) {
+      return "countertrend";
+    }
+
+    if (
       multiTimeframe.alignment ===
-        "mixed"
+        "aligned" ||
+      multiTimeframe.alignment ===
+        "strong" ||
+      multiTimeframe.alignment ===
+        "partially_aligned" ||
+      multiTimeframe.alignment ===
+        "moderate"
     ) {
       return "with_context";
     }

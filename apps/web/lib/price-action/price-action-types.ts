@@ -1,4 +1,7 @@
-import type { CalendarReferenceLevel } from "./reference-levels";
+import type {
+  CalendarReferenceLevel,
+  SessionReferenceLevel,
+} from "./reference-levels";
 import type { MarketStructureAnalysis } from "@/lib/market-structure";
 import type { FairValueGap } from "@/lib/imbalance";
 
@@ -53,6 +56,7 @@ export interface PriceActionAnalysis {
   gaps: FairValueGap[];
   higherTimeframeGaps: FairValueGap[];
   calendarLevels: CalendarReferenceLevel[];
+  sessionLevels: SessionReferenceLevel[];
   location: "premium" | "discount" | "equilibrium" | "unavailable";
   target: number | null;
   invalidation: number | null;

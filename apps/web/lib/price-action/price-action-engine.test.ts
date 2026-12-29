@@ -193,6 +193,7 @@ describe("one confluence budget", () => {
       { direction: "sell", conflict: true, zoneUsable: false, breakoutConfirmed: true },
     );
     expect(result.valid).toBe(false);
+    expect(result.breakdown.structure).toBe(0);
     expect(result.breakdown.liquidity).toBe(0);
     expect(result.breakdown.fairValueGap).toBe(0);
     expect(result.breakdown.displacement).toBe(0);

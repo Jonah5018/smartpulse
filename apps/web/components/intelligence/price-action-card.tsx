@@ -73,11 +73,23 @@ export function PriceActionCard({ analysis, beginner }: Props) {
         </details>
       )}
 
-      {(analysis.calendarLevels.length > 0 ||
+      {(analysis.sessionLevels.length > 0 ||
+        analysis.calendarLevels.length > 0 ||
         analysis.higherTimeframeGaps.length > 0) && (
         <details className="sp-disclosure">
-          <summary>Calendar levels and higher timeframe imbalances</summary>
+          <summary>Session, calendar levels and higher timeframe imbalances</summary>
           <ul className="space-y-3 p-4 text-sm text-slate-400">
+            {analysis.sessionLevels.map((level) => (
+              <li key={level.session + level.sessionDate}>
+                <span>
+                  {level.label} · {level.sessionDate}
+                </span>
+                {" · "}High {level.high.toPrecision(6)}
+                {level.sweptHigh ? " (swept)" : ""}
+                {" · "}Low {level.low.toPrecision(6)}
+                {level.sweptLow ? " (swept)" : ""}
+              </li>
+            ))}
             {analysis.calendarLevels.map((level) => (
               <li key={level.period}>
                 <span className="capitalize">

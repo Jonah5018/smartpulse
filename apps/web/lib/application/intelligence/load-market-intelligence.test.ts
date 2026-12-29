@@ -32,10 +32,6 @@ import {
 } from "@/lib/application/macro/load-macro-intelligence";
 
 import {
-  LoadLiquidityIntelligence,
-} from "@/lib/application/liquidity/load-liquidity-intelligence";
-
-import {
   OpenAIProvider,
 } from "@/lib/ai/providers";
 
@@ -312,15 +308,6 @@ beforeEach(() => {
   });
 
   vi.spyOn(
-    LoadLiquidityIntelligence,
-    "execute"
-  ).mockRejectedValue(
-    new MarketDataError(
-      "Liquidity unavailable"
-    )
-  );
-
-  vi.spyOn(
     OpenAIProvider,
     "generate"
   ).mockResolvedValue(
@@ -393,6 +380,30 @@ describe(
         ).toHaveBeenCalledTimes(
           1
         );
+
+        expect(
+          result.liquidityAnalysis
+        ).toEqual(
+          result.setup?.liquidity
+        );
+
+        expect(
+          result.confluence
+        ).toEqual(
+          result.setup?.confluence
+        );
+
+        expect(
+          result.regime?.source
+        ).toBe(
+          "price_structure"
+        );
+
+        expect(
+          result.regime?.confidence
+        ).toBeGreaterThan(
+          0
+        );
       }
     );
 
@@ -463,10 +474,6 @@ describe(
         ).rejects.toBe(
           error
         );
-
-        expect(
-          LoadLiquidityIntelligence.execute
-        ).not.toHaveBeenCalled();
 
         expect(
           OpenAIProvider.generate
@@ -632,10 +639,6 @@ describe(
         ).mockClear();
 
         vi.mocked(
-          LoadLiquidityIntelligence.execute
-        ).mockClear();
-
-        vi.mocked(
           OpenAIProvider.generate
         ).mockClear();
 
@@ -664,10 +667,6 @@ describe(
 
         expect(
           InstitutionalSetupService.current
-        ).not.toHaveBeenCalled();
-
-        expect(
-          LoadLiquidityIntelligence.execute
         ).not.toHaveBeenCalled();
 
         expect(
@@ -791,10 +790,6 @@ describe(
         ).toContain(
           "Live Market Data Temporarily Unavailable"
         );
-
-        expect(
-          LoadLiquidityIntelligence.execute
-        ).not.toHaveBeenCalled();
       }
     );
   }

@@ -40,7 +40,7 @@ export class ExplainabilityEngine {
       );
     }
 
-    if (orderBlock) {
+    if (orderBlock?.detected) {
       confirmations.push(
         "Price is reacting from a valid institutional order block."
       );
@@ -102,7 +102,7 @@ export class ExplainabilityEngine {
         : "ranging";
 
     const ob =
-      orderBlock
+      orderBlock?.detected
         ? "institutional order block"
         : "no nearby order block";
 

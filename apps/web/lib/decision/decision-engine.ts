@@ -73,8 +73,9 @@ export class DecisionEngine {
         null,
 
       hasDisplacement:
-        setup.displacement !==
-        null,
+        this.hasConfirmedDisplacement(
+          setup
+        ),
 
       hasFairValueGap:
         setup.fairValueGap !==
@@ -150,6 +151,25 @@ export class DecisionEngine {
   }
 
 
+  private static hasConfirmedDisplacement(
+    setup: InstitutionalSetup
+  ): boolean {
+    if (!setup.displacement?.detected) {
+      return false;
+    }
+
+    if (setup.direction === "buy") {
+      return setup.displacement.direction === "bullish";
+    }
+
+    if (setup.direction === "sell") {
+      return setup.displacement.direction === "bearish";
+    }
+
+    return false;
+  }
+
+
   private static isExecutionConfirmed(
     setup: InstitutionalSetup
   ): boolean {
@@ -157,7 +177,7 @@ export class DecisionEngine {
      * Execution confirmation requires:
      *
      * - A defined entry zone
-     * - Directional displacement
+     * - Confirmed directional displacement aligned with setup direction
      * - A complete risk/reward plan
      * - At least 2:1 R:R
      *
@@ -170,8 +190,9 @@ export class DecisionEngine {
     return (
       setup.entryZone !==
         null &&
-      setup.displacement !==
-        null &&
+      this.hasConfirmedDisplacement(
+        setup
+      ) &&
       setup.riskReward !==
         null &&
       setup.riskReward.ratio >=
@@ -542,8 +563,9 @@ export class DecisionEngine {
 
 
     if (
-      setup.displacement ===
-      null
+      !this.hasConfirmedDisplacement(
+        setup
+      )
     ) {
       warnings.push(
         "Directional displacement has not yet been confirmed."

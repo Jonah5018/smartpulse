@@ -31,4 +31,31 @@ describe("macro data availability", () => {
     expect(context.confidence).toBe(0);
     expect(context.institutionalNarrative).toContain("No economic release data");
   });
+
+  it("classifies a structural trend regime when macro data is unavailable but MTF structure is aligned", () => {
+    const context = MacroContextBuilder.build(MacroEngine.analyze([event]));
+    const regime = RegimeEngine.analyze(context, {
+      contextTrend: "bullish",
+      marketStructure: "bullish",
+      multiTimeframeAlignment: "aligned",
+      displacementDetected: true,
+    });
+    expect(regime.regime).toBe("trend");
+    expect(regime.source).toBe("price_structure");
+    expect(regime.confidence).toBeGreaterThan(0);
+    expect(regime.title).toBe("Directional Trend Regime");
+  });
+
+  it("classifies a structural range regime when macro data is unavailable and higher timeframe is ranging", () => {
+    const context = MacroContextBuilder.build(MacroEngine.analyze([event]));
+    const regime = RegimeEngine.analyze(context, {
+      contextTrend: "range",
+      marketStructure: "range",
+      multiTimeframeAlignment: "range_context",
+      candlePhase: "compression",
+    });
+    expect(regime.regime).toBe("range");
+    expect(regime.source).toBe("price_structure");
+    expect(regime.confidence).toBeGreaterThan(0);
+  });
 });

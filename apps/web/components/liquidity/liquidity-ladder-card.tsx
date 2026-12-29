@@ -1,6 +1,6 @@
 import type {
   LiquidityAnalysis,
-} from "@/lib/liquidity";
+} from "@/lib/institutional/liquidity";
 
 interface Props {
   analysis: LiquidityAnalysis;
@@ -16,7 +16,9 @@ export function LiquidityLadderCard({
     analysis.nearestSellSide;
 
   const sweep =
-    analysis.latestSweep;
+    analysis.latestSweep?.detected
+      ? analysis.latestSweep
+      : null;
 
   return (
     <section className="rounded-3xl border border-slate-800 bg-slate-950 p-6 space-y-5">

@@ -61,14 +61,21 @@ export class ConfluenceEngine {
     /* Market Structure (25)              */
     /* ---------------------------------- */
 
+    const structureAligned =
+      !evidence ||
+      (expectedDirection !== null &&
+        structure.trend === expectedDirection);
+
     if (
-      structure.latestEvent === "bos" ||
-      structure.latestEvent === "mss"
+      structureAligned &&
+      (structure.latestEvent === "bos" ||
+        structure.latestEvent === "mss")
     ) {
       breakdown.structure = 25;
       score += 25;
       confirmations++;
     } else if (
+      structureAligned &&
       structure.latestEvent === "choch"
     ) {
       breakdown.structure = 18;

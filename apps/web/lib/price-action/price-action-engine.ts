@@ -1,4 +1,8 @@
-import { calendarReferenceLevels, protectedSwing } from "./reference-levels";
+import {
+  calendarReferenceLevels,
+  protectedSwing,
+  sessionReferenceLevels,
+} from "./reference-levels";
 import { ImbalanceAnalyzer } from "@/lib/imbalance/imbalance-analyzer";
 import type {
   AnalysisContext,
@@ -53,6 +57,10 @@ export class PriceActionEngine {
       "8h": 480,
       "1day": 1440,
     };
+    const referenceNow = latest
+      ? new Date(Date.parse(latest.timestamp) + frameMinutes[structure.timeframe] * 60_000)
+      : new Date();
+    const sessionLevels = sessionReferenceLevels(context, referenceNow);
     const isHigherTimeframe = (frame: string) =>
       frameMinutes[frame] > frameMinutes[structure.timeframe];
     const higherTimeframeGaps = Object.entries(context)
@@ -66,8 +74,18 @@ export class PriceActionEngine {
     const conflicts: string[] = [];
     const missing: string[] = [
       "Volume and order flow are not supplied by this OHLC feed.",
-      "Named-session levels are unavailable until exchange calendars and daylight-saving rules are configured.",
     ];
+    for (const [session, label] of [
+      ["asia", "Asian Range (20:00–00:00 NY)"],
+      ["london", "London Killzone (02:00–05:00 NY)"],
+      ["new_york", "New York Killzone (07:00–10:00 NY)"],
+    ] as const) {
+      if (!sessionLevels.some((level) => level.session === session)) {
+        missing.push(
+          label + " levels are unavailable: complete session bar history is missing.",
+        );
+      }
+    }
     for (const period of ["previous_day", "previous_week"]) {
       if (!calendarLevels.some((level) => level.period === period)) {
         missing.push(
@@ -224,6 +242,21 @@ export class PriceActionEngine {
     if (invalidation !== null) {
       evidence.push("A close through the protected external swing at " + invalidation + " invalidates that structural reference.");
     }
+    if (sessionLevels.length > 0) {
+      const sweptNotes = sessionLevels.flatMap((level) => {
+        if (level.sweptHigh && level.sweptLow) {
+          return [`${level.label} high and low swept`];
+        }
+        if (level.sweptHigh) return [`${level.label} high swept`];
+        if (level.sweptLow) return [`${level.label} low swept`];
+        return [];
+      });
+      evidence.push(
+        sweptNotes.length > 0
+          ? "ICT session liquidity: " + sweptNotes.join("; ") + "."
+          : `Tracked ${sessionLevels.length} completed ICT session reference level(s) (America/New_York).`,
+      );
+    }
     if (candle.patterns.length)
       evidence.push("Candle observations: " + candle.patterns.join(", ") + ".");
 
@@ -243,6 +276,7 @@ export class PriceActionEngine {
       gaps: imbalance.fairValueGaps,
       higherTimeframeGaps,
       calendarLevels,
+      sessionLevels,
       location,
       target:
         direction === "bullish"
