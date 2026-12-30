@@ -101,6 +101,45 @@ export async function AppHeader({
     null;
 
   if (
+    entitlement.effectivePlan ===
+      "elite" &&
+    entitlement.hasPaidAccess
+  ) {
+    if (
+      entitlement.adminRole ===
+      "admin"
+    ) {
+      planLabel =
+        "Elite · Owner";
+    } else if (
+      entitlement.adminRole ===
+      "co_admin"
+    ) {
+      planLabel =
+        "Elite · Co-Admin";
+    } else {
+      planLabel = "Elite";
+    }
+
+    if (entitlement.isPermanent) {
+      planDetail =
+        "Permanent access";
+    }
+  } else if (
+    entitlement.hasPaidAccess &&
+    entitlement.effectivePlan !==
+      "none"
+  ) {
+    planLabel =
+      `${capitalize(
+        entitlement.effectivePlan
+      )} plan`;
+
+    if (entitlement.isPermanent) {
+      planDetail =
+        "Permanent access";
+    }
+  } else if (
     entitlement.trialActive &&
     entitlement.effectivePlan !==
       "none"
@@ -121,15 +160,6 @@ export async function AppHeader({
           ? "1 day left"
           : `${remaining} days left`;
     }
-  } else if (
-    entitlement.hasPaidAccess &&
-    entitlement.effectivePlan !==
-      "none"
-  ) {
-    planLabel =
-      `${capitalize(
-        entitlement.effectivePlan
-      )} plan`;
   } else if (
     entitlement.trialExpired
   ) {

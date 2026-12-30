@@ -9,6 +9,19 @@ export const SUBSCRIPTION_PLAN_VALUES = [
 export type SubscriptionPlan =
   (typeof SUBSCRIPTION_PLAN_VALUES)[number];
 
+export const ADMIN_ROLE_VALUES = [
+  "admin",
+  "co_admin",
+] as const;
+
+export type AdminRole =
+  (typeof ADMIN_ROLE_VALUES)[number];
+
+export interface AdminRoleRow {
+  role: AdminRole;
+  granted_permanent_elite: boolean;
+}
+
 export type EntitlementStatus =
   | "trialing"
   | "active"
@@ -26,6 +39,8 @@ export interface EntitlementRow {
   user_id: string;
   plan: SubscriptionPlan;
   status: EntitlementStatus;
+  is_permanent?: boolean;
+  billing_provider?: string | null;
   trial_plan: SubscriptionPlan | null;
   trial_started_at: string | null;
   trial_ends_at: string | null;
@@ -40,6 +55,9 @@ export interface EffectiveEntitlement {
   entitlement: EntitlementRow | null;
 
   effectivePlan: EffectivePlan;
+
+  adminRole: AdminRole | null;
+  isPermanent: boolean;
 
   hasPaidAccess: boolean;
   hasTrialAccess: boolean;
@@ -88,6 +106,9 @@ export async function getEffectiveEntitlement(
 
       effectivePlan: "none",
 
+      adminRole: null,
+      isPermanent: false,
+
       hasPaidAccess: false,
       hasTrialAccess: false,
 
@@ -105,35 +126,41 @@ export async function getEffectiveEntitlement(
     };
   }
 
-  const {
-    data,
-    error,
-  } = await supabase
-    .from("subscription_entitlements")
-    .select(
-      [
-        "id",
-        "user_id",
-        "plan",
-        "status",
-        "trial_plan",
-        "trial_started_at",
-        "trial_ends_at",
-        "subscription_started_at",
-        "current_period_starts_at",
-        "current_period_ends_at",
-        "cancel_at_period_end",
-        "canceled_at",
-      ].join(",")
-    )
-    .eq("user_id", user.id)
-    .maybeSingle();
+  const [entitlementResult, adminRoleResult] = await Promise.all([
+    supabase
+      .from("subscription_entitlements")
+      .select(
+        [
+          "id",
+          "user_id",
+          "plan",
+          "status",
+          "is_permanent",
+          "billing_provider",
+          "trial_plan",
+          "trial_started_at",
+          "trial_ends_at",
+          "subscription_started_at",
+          "current_period_starts_at",
+          "current_period_ends_at",
+          "cancel_at_period_end",
+          "canceled_at",
+        ].join(",")
+      )
+      .eq("user_id", user.id)
+      .maybeSingle(),
+    supabase
+      .from("admin_roles")
+      .select("role,granted_permanent_elite")
+      .eq("user_id", user.id)
+      .maybeSingle(),
+  ]);
 
-  if (error) {
+  if (entitlementResult.error) {
     console.error(
       "Entitlement lookup failed.",
       {
-        code: error.code,
+        code: entitlementResult.error.code,
       }
     );
 
@@ -142,16 +169,70 @@ export async function getEffectiveEntitlement(
     );
   }
 
-  return evaluateEntitlement(data as EntitlementRow | null);
+  let adminRoleRow: AdminRoleRow | null = null;
+
+  if (adminRoleResult.error) {
+    console.warn(
+      "Admin role lookup unavailable; continuing with subscription entitlement.",
+      {
+        code: adminRoleResult.error.code,
+      }
+    );
+  } else if (adminRoleResult.data) {
+    adminRoleRow = adminRoleResult.data as AdminRoleRow;
+  }
+
+  return evaluateEntitlement(
+    entitlementResult.data as EntitlementRow | null,
+    adminRoleRow
+  );
 }
 
-export function evaluateEntitlement(entitlement: EntitlementRow | null): EffectiveEntitlement {
+export function evaluateEntitlement(
+  entitlement: EntitlementRow | null,
+  adminRoleRow: AdminRoleRow | null = null
+): EffectiveEntitlement {
+  const adminRole: AdminRole | null =
+    adminRoleRow?.role ?? null;
+
+  const adminPermanentElite = Boolean(
+    adminRoleRow?.granted_permanent_elite
+  );
 
   if (!entitlement) {
+    if (adminPermanentElite) {
+      return {
+        entitlement: null,
+
+        effectivePlan: "elite",
+
+        adminRole,
+        isPermanent: true,
+
+        hasPaidAccess: true,
+        hasTrialAccess: false,
+
+        trialActive: false,
+        trialExpired: false,
+
+        subscriptionActive: true,
+
+        canUseBasic: true,
+        canUsePro: true,
+        canUseElite: true,
+
+        trialEndsAt: null,
+        currentPeriodEndsAt: null,
+      };
+    }
+
     return {
       entitlement: null,
 
       effectivePlan: "none",
+
+      adminRole,
+      isPermanent: false,
 
       hasPaidAccess: false,
       hasTrialAccess: false,
@@ -170,23 +251,26 @@ export function evaluateEntitlement(entitlement: EntitlementRow | null): Effecti
     };
   }
 
+  const rowPermanent =
+    entitlement.status === "active" &&
+    entitlement.is_permanent === true;
+
+  const isPermanent =
+    rowPermanent || adminPermanentElite;
+
   const trialActive =
     entitlement.status === "trialing" &&
     isFuture(
       entitlement.trial_ends_at
     );
 
-  const trialExpired =
-    entitlement.trial_ends_at !== null &&
-    !isFuture(
-      entitlement.trial_ends_at
-    );
-
   const activePaidStatus =
-    entitlement.status === "active" &&
-    isFuture(
-      entitlement.current_period_ends_at
-    );
+    (entitlement.status === "active" &&
+      (rowPermanent ||
+        isFuture(
+          entitlement.current_period_ends_at
+        ))) ||
+    adminPermanentElite;
 
   const canceledButStillPaid =
     entitlement.status === "canceled" &&
@@ -198,25 +282,36 @@ export function evaluateEntitlement(entitlement: EntitlementRow | null): Effecti
     activePaidStatus ||
     canceledButStillPaid;
 
+  const hasPaidAccess =
+    subscriptionActive;
+
   const hasTrialAccess =
+    !hasPaidAccess &&
     trialActive &&
     entitlement.trial_plan !== null;
 
-  const hasPaidAccess =
-    subscriptionActive;
+  const trialExpired =
+    !hasPaidAccess &&
+    !trialActive &&
+    entitlement.trial_ends_at !== null &&
+    !isFuture(
+      entitlement.trial_ends_at
+    );
 
   let effectivePlan: EffectivePlan =
     "none";
 
-  if (
+  if (adminPermanentElite) {
+    effectivePlan = "elite";
+  } else if (hasPaidAccess) {
+    effectivePlan =
+      entitlement.plan;
+  } else if (
     hasTrialAccess &&
     entitlement.trial_plan
   ) {
     effectivePlan =
       entitlement.trial_plan;
-  } else if (hasPaidAccess) {
-    effectivePlan =
-      entitlement.plan;
   }
 
   const canUseBasic =
@@ -235,6 +330,9 @@ export function evaluateEntitlement(entitlement: EntitlementRow | null): Effecti
     entitlement,
 
     effectivePlan,
+
+    adminRole,
+    isPermanent,
 
     hasPaidAccess,
     hasTrialAccess,

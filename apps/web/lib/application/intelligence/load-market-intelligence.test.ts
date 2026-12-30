@@ -73,6 +73,8 @@ const {
       user_id: "test-user",
       plan: "pro" as const,
       status: "trialing" as const,
+      is_permanent: false,
+      billing_provider: null,
 
       trial_plan:
         "pro" as const,
@@ -101,6 +103,12 @@ const {
 
     effectivePlan:
       "pro" as const,
+
+    adminRole:
+      null,
+
+    isPermanent:
+      false,
 
     hasPaidAccess:
       false,
