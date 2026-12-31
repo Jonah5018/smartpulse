@@ -186,4 +186,59 @@ describe("evaluateEntitlement", () => {
     expect(expiredResult.hasPaidAccess).toBe(false);
     expect(expiredResult.canUseElite).toBe(false);
   });
+
+  it("maps tier capabilities accurately across none, basic, pro, and elite", () => {
+    const none = evaluateEntitlement(null);
+    expect(none.canUseBasicSetups).toBe(false);
+    expect(none.maxAutomationRules).toBe(0);
+    expect(none.maxBrokerAccounts).toBe(0);
+    expect(none.canUseNewsShield).toBe(false);
+
+    const basic = evaluateEntitlement(
+      baseRow({
+        plan: "basic",
+        status: "active",
+        trial_plan: null,
+        trial_started_at: null,
+        trial_ends_at: null,
+        current_period_starts_at: "2026-12-01T00:00:00.000Z",
+        current_period_ends_at: "2027-01-01T00:00:00.000Z",
+      }),
+    );
+    expect(basic.canUseBasicSetups).toBe(true);
+    expect(basic.canUseFullIntelligence).toBe(false);
+    expect(basic.canUseAutomation).toBe(false);
+    expect(basic.maxAutomationRules).toBe(0);
+    expect(basic.maxBrokerAccounts).toBe(0);
+
+    const pro = evaluateEntitlement(baseRow());
+    expect(pro.canUseBasicSetups).toBe(true);
+    expect(pro.canUseFullIntelligence).toBe(true);
+    expect(pro.canUseAutomation).toBe(true);
+    expect(pro.maxAutomationRules).toBe(2);
+    expect(pro.maxBrokerAccounts).toBe(1);
+    expect(pro.canUseRealtimeAlerts).toBe(true);
+    expect(pro.canUsePriorityAlerts).toBe(false);
+    expect(pro.canUseNewsShield).toBe(false);
+
+    const elite = evaluateEntitlement(
+      baseRow({
+        plan: "elite",
+        status: "active",
+        trial_plan: null,
+        trial_started_at: null,
+        trial_ends_at: null,
+        current_period_starts_at: "2026-12-01T00:00:00.000Z",
+        current_period_ends_at: "2027-01-01T00:00:00.000Z",
+      }),
+    );
+    expect(elite.canUseBasicSetups).toBe(true);
+    expect(elite.canUseFullIntelligence).toBe(true);
+    expect(elite.canUseAutomation).toBe(true);
+    expect(elite.maxAutomationRules).toBeNull();
+    expect(elite.maxBrokerAccounts).toBeNull();
+    expect(elite.canUseRealtimeAlerts).toBe(true);
+    expect(elite.canUsePriorityAlerts).toBe(true);
+    expect(elite.canUseNewsShield).toBe(true);
+  });
 });

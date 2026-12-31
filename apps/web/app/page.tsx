@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { SmartPulseMark } from "@/components/brand/smartpulse-logo";
 import { ThemeToggle } from "@/components/dashboard/theme-toggle";
 import { HomeMotion } from "@/components/marketing/home-motion";
 import styles from "./home.module.css";
@@ -191,13 +192,12 @@ export default function HomePage() {
         <header className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 border-b border-slate-800/60 px-5 py-5 sm:px-8">
           <Link
             href="/"
-            className="flex items-center gap-2 text-xl font-semibold tracking-tight"
+            className="flex items-center gap-2.5 text-xl font-semibold tracking-tight"
           >
-            <span className="flex size-9 items-center justify-center rounded-xl border border-blue-500/25 bg-blue-500/10">
-              <Activity size={21} className="text-blue-400" />
+            <SmartPulseMark size={36} className="shrink-0" />
+            <span>
+              Smart<span className="text-cyan-400">Pulse</span>
             </span>
-            SmartPulse
-            <span className="ml-1 text-xs font-normal text-slate-500">/</span>
           </Link>
           <nav
             aria-label="Website navigation"

@@ -49,6 +49,10 @@
 }
 
 :root {
+  --sp-safe-top: max(env(safe-area-inset-top, 0px), var(--safe-area-inset-top, 0px));
+  --sp-safe-right: max(env(safe-area-inset-right, 0px), var(--safe-area-inset-right, 0px));
+  --sp-safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--safe-area-inset-bottom, 0px));
+  --sp-safe-left: max(env(safe-area-inset-left, 0px), var(--safe-area-inset-left, 0px));
   --background: oklch(1 0 0);
   --foreground: oklch(0.145 0 0);
   --card: oklch(1 0 0);
@@ -123,10 +127,10 @@
   }
   body {
     @apply bg-background text-foreground;
-    padding-top: env(safe-area-inset-top, 0px);
-    padding-right: env(safe-area-inset-right, 0px);
-    padding-bottom: env(safe-area-inset-bottom, 0px);
-    padding-left: env(safe-area-inset-left, 0px);
+    padding-top: var(--sp-safe-top);
+    padding-right: var(--sp-safe-right);
+    padding-bottom: var(--sp-safe-bottom);
+    padding-left: var(--sp-safe-left);
   }
   html {
     @apply font-sans;

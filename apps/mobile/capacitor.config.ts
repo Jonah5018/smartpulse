@@ -35,6 +35,9 @@ const allowNavigation = [
     serverHost,
     "*.supabase.co",
     "challenges.cloudflare.com",
+    "checkout.paystack.com",
+    "*.paystack.com",
+    "*.paystack.co",
   ]),
 ];
 
@@ -49,11 +52,13 @@ const config: CapacitorConfig = {
     allowNavigation,
   },
   android: {
-    backgroundColor: "#020617",
+    backgroundColor: "#0B1220",
   },
   plugins: {
     SystemBars: {
       insetsHandling: "css",
+      initialViewportFitValueHint: "cover",
+      style: "DARK",
     },
   },
 };

@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { SmartPulseMark } from "@/components/brand/smartpulse-logo";
 
 import {
   BarChart3,
@@ -103,16 +104,18 @@ export function AppNavigation({ onNavigate }: { onNavigate?: () => void }) {
 export function AppSidebar() {
   return (
     <aside className="sticky top-0 hidden h-dvh w-60 shrink-0 flex-col overflow-y-auto border-r border-slate-800/80 bg-slate-950 lg:flex">
-      <div className="border-b border-slate-800 px-6 py-6">
-        <div className="flex items-center gap-3">
-          <div className="h-3 w-3 rounded-full bg-blue-600" />
+      <div className="border-b border-slate-800 px-5 py-5">
+        <Link href="/dashboard" className="flex items-center gap-3">
+          <SmartPulseMark size={36} className="shrink-0" />
           <div>
-            <h2 className="text-lg font-bold">SmartPulse</h2>
-            <p className="mt-1 text-xs text-slate-500">
+            <h2 className="text-lg font-bold tracking-tight">
+              Smart<span className="text-cyan-400">Pulse</span>
+            </h2>
+            <p className="mt-0.5 text-xs text-slate-500">
               Your trading workspace
             </p>
           </div>
-        </div>
+        </Link>
       </div>
       <AppNavigation />
       <div className="m-4 rounded-xl border border-slate-800/70 bg-slate-900/40 p-4">

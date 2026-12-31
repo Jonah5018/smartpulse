@@ -51,7 +51,30 @@ export interface EntitlementRow {
   canceled_at: string | null;
 }
 
-export interface EffectiveEntitlement {
+export interface PlanCapabilities {
+  canUseBasic: boolean;
+  canUsePro: boolean;
+  canUseElite: boolean;
+
+  /** Basic+ curated daily setups & signals (major pairs, H4 bias + key levels) */
+  canUseBasicSetups: boolean;
+  /** Pro+ full H4/H1/M15 Pulse Intelligence */
+  canUseFullIntelligence: boolean;
+  /** Pro+ automation access (Starter on Pro, Unlimited on Elite) */
+  canUseAutomation: boolean;
+  /** 0 on none/basic, 2 on pro, null (unlimited) on elite */
+  maxAutomationRules: number | null;
+  /** 0 on none/basic, 1 on pro, null (unlimited / multi-account) on elite */
+  maxBrokerAccounts: number | null;
+  /** Pro+ real-time alerts */
+  canUseRealtimeAlerts: boolean;
+  /** Elite priority alerts */
+  canUsePriorityAlerts: boolean;
+  /** Elite high-impact news shield */
+  canUseNewsShield: boolean;
+}
+
+export interface EffectiveEntitlement extends PlanCapabilities {
   entitlement: EntitlementRow | null;
 
   effectivePlan: EffectivePlan;
@@ -67,12 +90,38 @@ export interface EffectiveEntitlement {
 
   subscriptionActive: boolean;
 
-  canUseBasic: boolean;
-  canUsePro: boolean;
-  canUseElite: boolean;
-
   trialEndsAt: string | null;
   currentPeriodEndsAt: string | null;
+}
+
+export function buildPlanCapabilities(
+  effectivePlan: EffectivePlan,
+): PlanCapabilities {
+  const canUseBasic =
+    effectivePlan === "basic" ||
+    effectivePlan === "pro" ||
+    effectivePlan === "elite";
+
+  const canUsePro =
+    effectivePlan === "pro" ||
+    effectivePlan === "elite";
+
+  const canUseElite =
+    effectivePlan === "elite";
+
+  return {
+    canUseBasic,
+    canUsePro,
+    canUseElite,
+    canUseBasicSetups: canUseBasic,
+    canUseFullIntelligence: canUsePro,
+    canUseAutomation: canUsePro,
+    maxAutomationRules: canUseElite ? null : canUsePro ? 2 : 0,
+    maxBrokerAccounts: canUseElite ? null : canUsePro ? 1 : 0,
+    canUseRealtimeAlerts: canUsePro,
+    canUsePriorityAlerts: canUseElite,
+    canUseNewsShield: canUseElite,
+  };
 }
 
 function isFuture(
@@ -117,9 +166,7 @@ export async function getEffectiveEntitlement(
 
       subscriptionActive: false,
 
-      canUseBasic: false,
-      canUsePro: false,
-      canUseElite: false,
+      ...buildPlanCapabilities("none"),
 
       trialEndsAt: null,
       currentPeriodEndsAt: null,
@@ -217,9 +264,7 @@ export function evaluateEntitlement(
 
         subscriptionActive: true,
 
-        canUseBasic: true,
-        canUsePro: true,
-        canUseElite: true,
+        ...buildPlanCapabilities("elite"),
 
         trialEndsAt: null,
         currentPeriodEndsAt: null,
@@ -242,9 +287,7 @@ export function evaluateEntitlement(
 
       subscriptionActive: false,
 
-      canUseBasic: false,
-      canUsePro: false,
-      canUseElite: false,
+      ...buildPlanCapabilities("none"),
 
       trialEndsAt: null,
       currentPeriodEndsAt: null,
@@ -314,18 +357,6 @@ export function evaluateEntitlement(
       entitlement.trial_plan;
   }
 
-  const canUseBasic =
-    effectivePlan === "basic" ||
-    effectivePlan === "pro" ||
-    effectivePlan === "elite";
-
-  const canUsePro =
-    effectivePlan === "pro" ||
-    effectivePlan === "elite";
-
-  const canUseElite =
-    effectivePlan === "elite";
-
   return {
     entitlement,
 
@@ -342,9 +373,7 @@ export function evaluateEntitlement(
 
     subscriptionActive,
 
-    canUseBasic,
-    canUsePro,
-    canUseElite,
+    ...buildPlanCapabilities(effectivePlan),
 
     trialEndsAt:
       entitlement.trial_ends_at,

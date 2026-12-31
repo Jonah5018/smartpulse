@@ -1,11 +1,16 @@
+import { SmartPulseMark } from "@/components/brand/smartpulse-logo";
+
 export function BrandLogo() {
   return (
     <div className="flex flex-col items-center text-center">
-      <div className="mb-4 flex items-center gap-3">
-        <div className="h-4 w-4 rounded-full bg-blue-600 shadow-lg shadow-blue-600/40" />
+      <div className="mb-3 flex items-center gap-3">
+        <SmartPulseMark
+          size={44}
+          className="shrink-0 shadow-lg shadow-cyan-500/20"
+        />
 
-        <h1 className="text-3xl font-bold tracking-tight">
-          SmartPulse
+        <h1 className="text-3xl font-bold tracking-tight text-slate-100">
+          Smart<span className="text-cyan-400">Pulse</span>
         </h1>
       </div>
 

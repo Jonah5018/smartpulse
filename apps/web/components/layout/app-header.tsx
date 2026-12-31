@@ -1,3 +1,9 @@
+import Link from "next/link";
+
+import {
+  SmartPulseMark,
+} from "@/components/brand/smartpulse-logo";
+
 import {
   NotificationsMenu,
 } from "./notifications-menu";
@@ -171,6 +177,14 @@ export async function AppHeader({
     <header className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-slate-800 bg-slate-950 px-4 py-3 sm:px-6 xl:min-h-16">
       <div className="flex min-w-0 items-center gap-3">
         <MobileNavigation />
+
+        <Link
+          href="/dashboard"
+          aria-label="SmartPulse dashboard"
+          className="flex items-center gap-2 lg:hidden"
+        >
+          <SmartPulseMark size={30} className="shrink-0" />
+        </Link>
 
         <div>
           <p className="text-[10px] uppercase tracking-widest text-blue-500 sm:text-xs">

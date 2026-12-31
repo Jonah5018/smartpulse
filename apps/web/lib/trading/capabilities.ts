@@ -3,14 +3,17 @@ import type { ExecutionMode } from "./types";
 
 export function tradingCapabilities(plan: EffectivePlan) {
   const pro = plan === "pro" || plan === "elite";
+  const elite = plan === "elite";
   return {
     brokerConnection: pro,
     paperTrading: pro,
     manualExecution: pro,
     semiAutoExecution: pro,
-    autoExecution: plan === "elite",
-    advancedRiskControls: plan === "elite",
-    portfolioAutomation: plan === "elite",
+    autoExecution: elite,
+    advancedRiskControls: elite,
+    portfolioAutomation: elite,
+    maxAutomationRules: elite ? null : pro ? 2 : 0,
+    maxBrokerAccounts: elite ? null : pro ? 1 : 0,
   };
 }
 export function modeEntitled(plan: EffectivePlan, mode: ExecutionMode) {

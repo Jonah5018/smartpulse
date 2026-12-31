@@ -1,6 +1,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 
+import { SmartPulseMark } from "@/components/brand/smartpulse-logo";
 import { LegalLinks } from "@/components/legal/legal-links";
 
 export default function LegalLayout({
@@ -14,9 +15,12 @@ export default function LegalLayout({
         <div className="mx-auto flex max-w-4xl items-center justify-between gap-4 px-5 py-5 sm:px-8">
           <Link
             href="/login"
-            className="font-semibold tracking-tight"
+            className="flex items-center gap-2.5 font-semibold tracking-tight"
           >
-            SmartPulse
+            <SmartPulseMark size={30} className="shrink-0" />
+            <span>
+              Smart<span className="text-cyan-400">Pulse</span>
+            </span>
           </Link>
 
           <Link
