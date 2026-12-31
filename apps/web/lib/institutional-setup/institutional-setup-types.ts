@@ -60,6 +60,7 @@ export interface InstitutionalSetup {
   /** Absent only on legacy snapshots or unavailable/closed markets. */
   priceAction?: PriceActionAnalysis;
   chartCandles?: import("@/lib/market").MarketCandle[];
+  dataFreshness?: import("@/lib/providers/market-data").DataFreshnessMeta;
 
   symbol: string;
 

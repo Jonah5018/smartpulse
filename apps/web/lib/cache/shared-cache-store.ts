@@ -1,17 +1,25 @@
 import type { CandleInterval, MarketCandle } from "@/lib/market";
 import type { LiveMarketQuote } from "@/lib/providers/market-data/market-data-types";
+import type { MarketProviderName } from "@/lib/providers/market-data/provider-types";
+import { toCanonicalTimeframe } from "@/lib/providers/market-data/timeframe-ttl";
 import { getAdminClient } from "@/lib/supabase/admin";
 
 export type SharedAnalysisKind = "institutional_snapshot" | "ai_brief";
 
 export interface SharedQuoteCacheRecord {
   quote: LiveMarketQuote;
+  provider: MarketProviderName;
+  fetchedAt: string;
   expiresAt: number;
+  isFresh: boolean;
 }
 
 export interface SharedCandleCacheRecord {
   candles: MarketCandle[];
+  provider: MarketProviderName;
+  fetchedAt: string;
   expiresAt: number;
+  isFresh: boolean;
 }
 
 export interface SharedAnalysisCacheRecord<T> {
@@ -29,17 +37,21 @@ export interface ProviderBudgetDecision {
 
 interface QuoteRow {
   symbol: string;
+  provider?: string;
   name: string;
   price: number;
   bid: number | null;
   ask: number | null;
   change_percent: number;
   quote_timestamp: string;
+  fetched_at?: string;
   expires_at: string;
 }
 
-interface CandleRow {
+interface SwrCandleRow {
   candles: unknown;
+  provider?: string;
+  fetched_at?: string;
   expires_at: string;
 }
 
@@ -57,6 +69,32 @@ interface BudgetRpcRow {
 }
 
 const DB_BACKOFF_MS = 15_000;
+const VALID_PROVIDERS = new Set<MarketProviderName>([
+  "twelve-data",
+  "binance",
+  "finnhub",
+  "alpha-vantage",
+  "yahoo-finance",
+]);
+
+function normalizeProviderName(value: unknown): MarketProviderName {
+  if (typeof value === "string" && VALID_PROVIDERS.has(value as MarketProviderName)) {
+    return value as MarketProviderName;
+  }
+  return "twelve-data";
+}
+
+function isMissingTableError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const code = "code" in error ? String((error as { code?: unknown }).code ?? "") : "";
+  const message =
+    "message" in error ? String((error as { message?: unknown }).message ?? "") : "";
+  return (
+    code === "42P01" ||
+    code === "PGRST205" ||
+    /market_candles_cache.*does not exist|Unexpected table/i.test(message)
+  );
+}
 
 /**
  * Shared L2 cache & distributed rate-limit store backed by Supabase Postgres.
@@ -100,11 +138,12 @@ export class SharedCacheStore {
   }
 
   /* ------------------------------------------------------------
-   * QUOTES
+   * QUOTES (with SWR stale support)
    * ------------------------------------------------------------ */
 
   static async getQuotes(
     symbols: string[],
+    options: { includeStale?: boolean } = {},
   ): Promise<Map<string, SharedQuoteCacheRecord>> {
     const hits = new Map<string, SharedQuoteCacheRecord>();
     const client = this.getClient();
@@ -122,14 +161,16 @@ export class SharedCacheStore {
     }
 
     try {
-      const nowIso = new Date().toISOString();
+      const thresholdIso = options.includeStale
+        ? "1970-01-01T00:00:00.000Z"
+        : new Date().toISOString();
       const { data, error } = await client
         .from("market_quote_cache")
         .select(
-          "symbol, name, price, bid, ask, change_percent, quote_timestamp, expires_at",
+          "symbol, provider, name, price, bid, ask, change_percent, quote_timestamp, fetched_at, expires_at",
         )
         .in("symbol", normalized)
-        .gt("expires_at", nowIso);
+        .gt("expires_at", thresholdIso);
 
       if (error) {
         this.handleFailure("getQuotes", error);
@@ -139,9 +180,9 @@ export class SharedCacheStore {
       const now = Date.now();
       for (const row of (data ?? []) as QuoteRow[]) {
         const expiresAt = Date.parse(row.expires_at);
+        const isFresh = Number.isFinite(expiresAt) && expiresAt > now;
         if (
-          !Number.isFinite(expiresAt) ||
-          expiresAt <= now ||
+          (!options.includeStale && !isFresh) ||
           !Number.isFinite(row.price) ||
           row.price <= 0
         ) {
@@ -149,6 +190,12 @@ export class SharedCacheStore {
         }
 
         const key = row.symbol.trim().toUpperCase();
+        const quoteTs = Date.parse(row.quote_timestamp);
+        const fetchedAt =
+          row.fetched_at && Number.isFinite(Date.parse(row.fetched_at))
+            ? new Date(Date.parse(row.fetched_at)).toISOString()
+            : new Date(Number.isFinite(quoteTs) ? quoteTs : now).toISOString();
+
         hits.set(key, {
           quote: {
             symbol: row.symbol,
@@ -157,9 +204,12 @@ export class SharedCacheStore {
             ask: row.ask,
             price: row.price,
             changePercent: row.change_percent,
-            timestamp: new Date(Date.parse(row.quote_timestamp)).toISOString(),
+            timestamp: new Date(Number.isFinite(quoteTs) ? quoteTs : now).toISOString(),
           },
-          expiresAt,
+          provider: normalizeProviderName(row.provider),
+          fetchedAt,
+          expiresAt: Number.isFinite(expiresAt) ? expiresAt : now,
+          isFresh,
         });
       }
     } catch (error) {
@@ -172,7 +222,7 @@ export class SharedCacheStore {
   static async setQuotes(
     quotes: LiveMarketQuote[],
     ttlSeconds = 60,
-    provider = "twelve-data",
+    provider: MarketProviderName = "twelve-data",
   ): Promise<void> {
     const client = this.getClient();
     if (!client || quotes.length === 0) {
@@ -216,10 +266,16 @@ export class SharedCacheStore {
   }
 
   /* ------------------------------------------------------------
-   * OHLC CANDLES
+   * OHLCV CANDLES — Persistent SWR (market_candles_cache + legacy fallback)
    * ------------------------------------------------------------ */
 
-  static async getCandles(
+  /**
+   * Reads `(symbol, timeframe)` from `public.market_candles_cache` WITHOUT
+   * filtering out expired rows so callers get both fresh hits and SWR stale
+   * fallbacks in a single round-trip. Falls back cleanly to legacy
+   * `public.market_candle_cache` if the new table is not yet present.
+   */
+  static async getCandlesSwr(
     symbol: string,
     interval: CandleInterval,
     outputsize: number,
@@ -234,27 +290,74 @@ export class SharedCacheStore {
       return null;
     }
 
+    const timeframe = toCanonicalTimeframe(interval);
+
+    try {
+      const { data, error } = await client
+        .from("market_candles_cache")
+        .select("candles, provider, fetched_at, expires_at")
+        .eq("symbol", normalizedSymbol)
+        .eq("timeframe", timeframe)
+        .maybeSingle();
+
+      if (error) {
+        if (!isMissingTableError(error)) {
+          this.handleFailure("getCandlesSwr", error);
+          return null;
+        }
+      } else if (data) {
+        const row = data as SwrCandleRow;
+        if (Array.isArray(row.candles) && row.candles.length >= outputsize) {
+          const expiresAt = Date.parse(row.expires_at);
+          const fetchedAt =
+            row.fetched_at && Number.isFinite(Date.parse(row.fetched_at))
+              ? new Date(Date.parse(row.fetched_at)).toISOString()
+              : new Date().toISOString();
+          const normalizedCandles = (row.candles as MarketCandle[]).slice(-outputsize);
+          return {
+            candles: normalizedCandles,
+            provider: normalizeProviderName(row.provider),
+            fetchedAt,
+            expiresAt: Number.isFinite(expiresAt) ? expiresAt : 0,
+            isFresh: Number.isFinite(expiresAt) && expiresAt > Date.now(),
+          };
+        }
+      }
+    } catch (error) {
+      if (!isMissingTableError(error)) {
+        this.handleFailure("getCandlesSwr", error);
+        return null;
+      }
+    }
+
+    // Legacy Phase C table fallback (zero-downtime compatibility)
+    return this.getLegacyCandles(normalizedSymbol, interval, outputsize);
+  }
+
+  private static async getLegacyCandles(
+    normalizedSymbol: string,
+    interval: CandleInterval,
+    outputsize: number,
+  ): Promise<SharedCandleCacheRecord | null> {
+    const client = this.getClient();
+    if (!client) return null;
+
     try {
       const nowIso = new Date().toISOString();
       const { data, error } = await client
         .from("market_candle_cache")
-        .select("candles, expires_at")
+        .select("candles, provider, fetched_at, expires_at")
         .eq("symbol", normalizedSymbol)
         .eq("interval", interval)
         .eq("outputsize", outputsize)
         .gt("expires_at", nowIso)
         .maybeSingle();
 
-      if (error) {
-        this.handleFailure("getCandles", error);
+      if (error || !data) {
         return null;
       }
 
-      if (!data) {
-        return null;
-      }
-
-      const row = data as CandleRow;
+      const row = data as SwrCandleRow;
       const expiresAt = Date.parse(row.expires_at);
       if (
         !Number.isFinite(expiresAt) ||
@@ -267,12 +370,26 @@ export class SharedCacheStore {
 
       return {
         candles: row.candles as MarketCandle[],
+        provider: normalizeProviderName(row.provider),
+        fetchedAt:
+          row.fetched_at && Number.isFinite(Date.parse(row.fetched_at))
+            ? new Date(Date.parse(row.fetched_at)).toISOString()
+            : new Date().toISOString(),
         expiresAt,
+        isFresh: true,
       };
-    } catch (error) {
-      this.handleFailure("getCandles", error);
+    } catch {
       return null;
     }
+  }
+
+  static async getCandles(
+    symbol: string,
+    interval: CandleInterval,
+    outputsize: number,
+  ): Promise<SharedCandleCacheRecord | null> {
+    const hit = await this.getCandlesSwr(symbol, interval, outputsize);
+    return hit && hit.isFresh ? hit : null;
   }
 
   static async setCandles(
@@ -280,8 +397,9 @@ export class SharedCacheStore {
     interval: CandleInterval,
     outputsize: number,
     candles: MarketCandle[],
-    ttlSeconds = 60,
-    provider = "twelve-data",
+    ttlSeconds = 300,
+    provider: MarketProviderName = "twelve-data",
+    fetchedAtIso?: string,
   ): Promise<void> {
     const client = this.getClient();
     if (!client || candles.length === 0) {
@@ -289,34 +407,67 @@ export class SharedCacheStore {
     }
 
     const normalizedSymbol = symbol.trim().toUpperCase();
+    const timeframe = toCanonicalTimeframe(interval);
     const nowMs = Date.now();
-    const fetchedAt = new Date(nowMs).toISOString();
+    const fetchedAt = fetchedAtIso ?? new Date(nowMs).toISOString();
     const expiresAt = new Date(nowMs + Math.max(1, ttlSeconds) * 1000).toISOString();
     const lastTimestamp = candles[candles.length - 1]?.timestamp;
     const latestCandleMs = lastTimestamp ? Date.parse(lastTimestamp) : Number.NaN;
+    const latestCandleIso = Number.isFinite(latestCandleMs)
+      ? new Date(latestCandleMs).toISOString()
+      : null;
 
+    let wrotePrimary = false;
     try {
-      const { error } = await client.from("market_candle_cache").upsert(
+      const { error } = await client.from("market_candles_cache").upsert(
         {
           symbol: normalizedSymbol,
-          interval,
-          outputsize,
+          timeframe,
           provider,
           candles,
-          latest_candle_at: Number.isFinite(latestCandleMs)
-            ? new Date(latestCandleMs).toISOString()
-            : null,
+          candle_count: candles.length,
+          latest_candle_at: latestCandleIso,
           fetched_at: fetchedAt,
           expires_at: expiresAt,
         },
-        { onConflict: "symbol,interval,outputsize" },
+        { onConflict: "symbol,timeframe" },
       );
 
-      if (error) {
+      if (!error) {
+        wrotePrimary = true;
+      } else if (!isMissingTableError(error)) {
         this.handleFailure("setCandles", error);
+        return;
       }
     } catch (error) {
-      this.handleFailure("setCandles", error);
+      if (!isMissingTableError(error)) {
+        this.handleFailure("setCandles", error);
+        return;
+      }
+    }
+
+    if (!wrotePrimary) {
+      // Fallback write to legacy table if market_candles_cache is not present yet
+      try {
+        const { error } = await client.from("market_candle_cache").upsert(
+          {
+            symbol: normalizedSymbol,
+            interval,
+            outputsize,
+            provider,
+            candles,
+            latest_candle_at: latestCandleIso,
+            fetched_at: fetchedAt,
+            expires_at: expiresAt,
+          },
+          { onConflict: "symbol,interval,outputsize" },
+        );
+        if (error) {
+          this.handleFailure("setCandles", error);
+        }
+      } catch (error) {
+        this.handleFailure("setCandles", error);
+      }
     }
   }
 

@@ -473,6 +473,16 @@ export default async function IntelligencePage({
                       ?.marketClosed ??
                     false
                   }
+                  provider={
+                    intelligence?.dataFreshness?.provider ?? "twelve-data"
+                  }
+                  isStale={
+                    intelligence?.dataFreshness?.isStale ?? false
+                  }
+                  fetchedAt={
+                    intelligence?.dataFreshness?.fetchedAt ?? null
+                  }
+                  symbol={symbol}
                 />
               </div>
             </section>

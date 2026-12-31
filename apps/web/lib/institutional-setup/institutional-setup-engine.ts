@@ -405,10 +405,30 @@ export class InstitutionalSetupEngine {
     const explanation =
       explanationModel.narrative;
 
+    const frameFreshness = Object.values(context)
+      .map((entry) => entry?.dataFreshness)
+      .filter((item): item is NonNullable<typeof item> => Boolean(item));
+
+    const dataFreshness =
+      frameFreshness.length > 0
+        ? {
+            provider:
+              execution.dataFreshness?.provider ?? frameFreshness[0].provider,
+            isStale: frameFreshness.some((item) => item.isStale),
+            fetchedAt: frameFreshness.reduce((oldest, item) =>
+              Date.parse(item.fetchedAt) < Date.parse(oldest)
+                ? item.fetchedAt
+                : oldest,
+              frameFreshness[0].fetchedAt,
+            ),
+          }
+        : undefined;
+
     return {
       symbol: normalizedSymbol,
       priceAction,
       chartCandles: candles.slice(-200),
+      ...(dataFreshness ? { dataFreshness } : {}),
 
       timeframe:
         executionTimeframe,

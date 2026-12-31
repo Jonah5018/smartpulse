@@ -38,6 +38,10 @@ export class LoadMarkets {
           provider:
             "twelve-data",
 
+          isStale: false,
+
+          fetchedAt: null as string | null,
+
           status: null,
 
           retryable: false,
@@ -96,6 +100,10 @@ export class LoadMarkets {
           provider:
             "twelve-data",
 
+          isStale: false,
+
+          fetchedAt: null as string | null,
+
           status: null,
 
           retryable: false,
@@ -119,6 +127,9 @@ export class LoadMarkets {
         await MarketRepository.getQuotes(
           symbols
         );
+
+      const quoteMeta =
+        MarketRepository.getLastQuoteMeta();
 
       const quoteMap =
         new Map(
@@ -207,7 +218,13 @@ export class LoadMarkets {
             quotes.length > 0,
 
           provider:
-            "twelve-data",
+            quoteMeta?.provider ?? "twelve-data",
+
+          isStale:
+            quoteMeta?.isStale ?? false,
+
+          fetchedAt:
+            quoteMeta?.fetchedAt ?? quotes[0]?.timestamp ?? null,
 
           status: 200,
 
@@ -215,7 +232,9 @@ export class LoadMarkets {
 
           message:
             quotes.length > 0
-              ? "Live quotes are shown for the current scan window. Unquoted markets remain unavailable until their next refresh."
+              ? quoteMeta?.isStale
+                ? "Showing cached market prices while live providers recover."
+                : "Live quotes are shown for the current scan window. Unquoted markets remain unavailable until their next refresh."
               : "No live market quotes are currently available.",
         },
       };
@@ -264,6 +283,10 @@ export class LoadMarkets {
 
             provider:
               error.provider,
+
+            isStale: false,
+
+            fetchedAt: null as string | null,
 
             status:
               error.status,

@@ -509,7 +509,15 @@ export class LoadMarketPulse {
             priceQuotes.length > 0,
 
           provider:
-            "twelve-data",
+            MarketRepository.getLastQuoteMeta()?.provider ?? "twelve-data",
+
+          isStale:
+            MarketRepository.getLastQuoteMeta()?.isStale ?? false,
+
+          fetchedAt:
+            MarketRepository.getLastQuoteMeta()?.fetchedAt ??
+            priceQuotes[0]?.timestamp ??
+            null,
 
           status: 200,
 
@@ -517,7 +525,9 @@ export class LoadMarketPulse {
 
           message:
             priceQuotes.length > 0
-              ? "Live analysis covers the current scan window. Missing quotes and bid/ask spreads remain unavailable."
+              ? MarketRepository.getLastQuoteMeta()?.isStale
+                ? "Showing cached market analysis while live providers recover."
+                : "Live analysis covers the current scan window. Missing quotes and bid/ask spreads remain unavailable."
               : "Live market prices are temporarily unavailable.",
         },
       };

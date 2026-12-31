@@ -23,4 +23,6 @@ export interface MarketCandle {
   low: number;
 
   close: number;
+
+  volume?: number | null;
 }

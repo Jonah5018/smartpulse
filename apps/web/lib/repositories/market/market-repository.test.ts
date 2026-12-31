@@ -142,29 +142,35 @@ describe("MarketRepository candle freshness", () => {
     expect(MarketDataService.candles).toHaveBeenCalledTimes(1);
   });
 
-  it("fetches new candles when the TTL expires", async () => {
+  it("fetches new candles when the timeframe TTL expires (M15 = 5 minutes)", async () => {
     await MarketRepository.getCandles("GBP/USD", "15min", 200);
     const updated = [{ ...candles[0], close: 1.278 }];
     vi.mocked(MarketDataService.candles).mockResolvedValue(updated);
-    vi.advanceTimersByTime(60_000);
+    vi.advanceTimersByTime(300_000);
     expect(await MarketRepository.getCandles("GBP/USD", "15min", 200)).toEqual(updated);
     expect(MarketDataService.candles).toHaveBeenCalledTimes(2);
   });
 
-  it("does not reuse a different candle count", async () => {
+  it("does not reuse a shorter candle series for a larger requested count", async () => {
     await MarketRepository.getCandles("GBP/USD", "15min", 20);
     await MarketRepository.getCandles("GBP/USD", "15min", 200);
     expect(MarketDataService.candles).toHaveBeenCalledTimes(2);
     expect(MarketDataService.candles).toHaveBeenLastCalledWith("GBP/USD", "15min", 200);
   });
 
-  it("reports rate limiting instead of returning expired candles as live data", async () => {
-    await MarketRepository.getCandles("GBP/USD", "15min", 200);
-    vi.advanceTimersByTime(60_000);
-    vi.mocked(MarketDataService.candles).mockRejectedValue(new MarketDataError("Rate limited", { status: 429 }));
-    await expect(MarketRepository.getCandles("GBP/USD", "15min", 200)).rejects.toMatchObject({ status: 429 });
-    await expect(MarketRepository.getCandles("GBP/USD", "15min", 200)).rejects.toMatchObject({ status: 429 });
-    expect(MarketDataService.candles).toHaveBeenCalledTimes(2);
+  it("falls back cleanly to cached SWR candles marked isStale=true when all live providers fail", async () => {
+    const first = await MarketRepository.getCandlesWithMeta("GBP/USD", "15min", 1);
+    expect(first.isStale).toBe(false);
+
+    vi.advanceTimersByTime(300_000);
+    vi.mocked(MarketDataService.candles).mockRejectedValue(
+      new MarketDataError("Rate limited", { status: 429 }),
+    );
+    vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Fallback offline"));
+
+    const stale = await MarketRepository.getCandlesWithMeta("GBP/USD", "15min", 1);
+    expect(stale.isStale).toBe(true);
+    expect(stale.candles).toEqual(candles);
   });
 });
 

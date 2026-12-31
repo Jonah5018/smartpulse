@@ -2,7 +2,12 @@ import type { MarketType } from "./market-types";
 
 export type MarketTier = "core" | "secondary" | "extended";
 export type InstrumentAssetClass = "forex" | "metal" | "crypto" | "index";
-export type MarketDataProviderId = "twelveData";
+export type MarketDataProviderId =
+  | "twelveData"
+  | "binance"
+  | "yahoo"
+  | "finnhub"
+  | "alphaVantage";
 
 export interface MarketInstrument {
   id: string;
@@ -37,7 +42,12 @@ export const MARKET_UNIVERSE: readonly MarketInstrument[] = [
     priority: 100,
     tier: "core",
     aliases: [],
-    providerSymbols: { twelveData: "GBP/USD" },
+    providerSymbols: {
+      twelveData: "GBP/USD",
+      yahoo: "GBPUSD=X",
+      finnhub: "OANDA:GBP_USD",
+      alphaVantage: "GBP/USD",
+    },
   },
 
   {
@@ -53,7 +63,12 @@ export const MARKET_UNIVERSE: readonly MarketInstrument[] = [
     priority: 95,
     tier: "core",
     aliases: [],
-    providerSymbols: { twelveData: "EUR/USD" },
+    providerSymbols: {
+      twelveData: "EUR/USD",
+      yahoo: "EURUSD=X",
+      finnhub: "OANDA:EUR_USD",
+      alphaVantage: "EUR/USD",
+    },
   },
 
   {
@@ -69,7 +84,12 @@ export const MARKET_UNIVERSE: readonly MarketInstrument[] = [
     priority: 90,
     tier: "core",
     aliases: [],
-    providerSymbols: { twelveData: "USD/JPY" },
+    providerSymbols: {
+      twelveData: "USD/JPY",
+      yahoo: "USDJPY=X",
+      finnhub: "OANDA:USD_JPY",
+      alphaVantage: "USD/JPY",
+    },
   },
 
   {
@@ -85,7 +105,12 @@ export const MARKET_UNIVERSE: readonly MarketInstrument[] = [
     priority: 65,
     tier: "secondary",
     aliases: [],
-    providerSymbols: { twelveData: "USD/CHF" },
+    providerSymbols: {
+      twelveData: "USD/CHF",
+      yahoo: "USDCHF=X",
+      finnhub: "OANDA:USD_CHF",
+      alphaVantage: "USD/CHF",
+    },
   },
 
   {
@@ -101,7 +126,12 @@ export const MARKET_UNIVERSE: readonly MarketInstrument[] = [
     priority: 70,
     tier: "secondary",
     aliases: [],
-    providerSymbols: { twelveData: "USD/CAD" },
+    providerSymbols: {
+      twelveData: "USD/CAD",
+      yahoo: "USDCAD=X",
+      finnhub: "OANDA:USD_CAD",
+      alphaVantage: "USD/CAD",
+    },
   },
 
   {
@@ -117,7 +147,12 @@ export const MARKET_UNIVERSE: readonly MarketInstrument[] = [
     priority: 75,
     tier: "secondary",
     aliases: [],
-    providerSymbols: { twelveData: "AUD/USD" },
+    providerSymbols: {
+      twelveData: "AUD/USD",
+      yahoo: "AUDUSD=X",
+      finnhub: "OANDA:AUD_USD",
+      alphaVantage: "AUD/USD",
+    },
   },
 
   {
@@ -133,7 +168,12 @@ export const MARKET_UNIVERSE: readonly MarketInstrument[] = [
     priority: 65,
     tier: "secondary",
     aliases: [],
-    providerSymbols: { twelveData: "NZD/USD" },
+    providerSymbols: {
+      twelveData: "NZD/USD",
+      yahoo: "NZDUSD=X",
+      finnhub: "OANDA:NZD_USD",
+      alphaVantage: "NZD/USD",
+    },
   },
 
   {
@@ -149,7 +189,12 @@ export const MARKET_UNIVERSE: readonly MarketInstrument[] = [
     priority: 85,
     tier: "secondary",
     aliases: [],
-    providerSymbols: { twelveData: "GBP/JPY" },
+    providerSymbols: {
+      twelveData: "GBP/JPY",
+      yahoo: "GBPJPY=X",
+      finnhub: "OANDA:GBP_JPY",
+      alphaVantage: "GBP/JPY",
+    },
   },
 
   {
@@ -165,7 +210,12 @@ export const MARKET_UNIVERSE: readonly MarketInstrument[] = [
     priority: 80,
     tier: "secondary",
     aliases: [],
-    providerSymbols: { twelveData: "EUR/JPY" },
+    providerSymbols: {
+      twelveData: "EUR/JPY",
+      yahoo: "EURJPY=X",
+      finnhub: "OANDA:EUR_JPY",
+      alphaVantage: "EUR/JPY",
+    },
   },
 
   {
@@ -181,7 +231,12 @@ export const MARKET_UNIVERSE: readonly MarketInstrument[] = [
     priority: 75,
     tier: "secondary",
     aliases: [],
-    providerSymbols: { twelveData: "EUR/GBP" },
+    providerSymbols: {
+      twelveData: "EUR/GBP",
+      yahoo: "EURGBP=X",
+      finnhub: "OANDA:EUR_GBP",
+      alphaVantage: "EUR/GBP",
+    },
   },
 
   {
@@ -197,7 +252,12 @@ export const MARKET_UNIVERSE: readonly MarketInstrument[] = [
     priority: 70,
     tier: "secondary",
     aliases: [],
-    providerSymbols: { twelveData: "AUD/JPY" },
+    providerSymbols: {
+      twelveData: "AUD/JPY",
+      yahoo: "AUDJPY=X",
+      finnhub: "OANDA:AUD_JPY",
+      alphaVantage: "AUD/JPY",
+    },
   },
 
   {
@@ -213,7 +273,12 @@ export const MARKET_UNIVERSE: readonly MarketInstrument[] = [
     priority: 100,
     tier: "core",
     aliases: [],
-    providerSymbols: { twelveData: "XAU/USD" },
+    providerSymbols: {
+      twelveData: "XAU/USD",
+      yahoo: "GC=F",
+      finnhub: "OANDA:XAU_USD",
+      alphaVantage: "XAU/USD",
+    },
   },
 
   {
@@ -229,7 +294,12 @@ export const MARKET_UNIVERSE: readonly MarketInstrument[] = [
     priority: 80,
     tier: "secondary",
     aliases: [],
-    providerSymbols: { twelveData: "XAG/USD" },
+    providerSymbols: {
+      twelveData: "XAG/USD",
+      yahoo: "SI=F",
+      finnhub: "OANDA:XAG_USD",
+      alphaVantage: "XAG/USD",
+    },
   },
 
   {
@@ -245,7 +315,11 @@ export const MARKET_UNIVERSE: readonly MarketInstrument[] = [
     priority: 70,
     tier: "extended",
     aliases: [],
-    providerSymbols: { twelveData: "BTC/USD" },
+    providerSymbols: {
+      twelveData: "BTC/USD",
+      binance: "BTCUSDT",
+      yahoo: "BTC-USD",
+    },
   },
 
   {
@@ -261,7 +335,11 @@ export const MARKET_UNIVERSE: readonly MarketInstrument[] = [
     priority: 65,
     tier: "extended",
     aliases: [],
-    providerSymbols: { twelveData: "ETH/USD" },
+    providerSymbols: {
+      twelveData: "ETH/USD",
+      binance: "ETHUSDT",
+      yahoo: "ETH-USD",
+    },
   },
 
   {

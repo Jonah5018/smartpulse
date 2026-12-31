@@ -47,6 +47,27 @@ describe("shared analysis context", () => {
     );
   });
 
+  it("accepts SWR stale cached candles when marked isStale=true and surfaces dataFreshness", async () => {
+    const oldCandles = recentCandles("15min", 15).map((candle) => ({
+      ...candle,
+      timestamp: new Date(Date.parse(candle.timestamp) - 86_400_000).toISOString(),
+    }));
+    vi.spyOn(MarketRepository, "getCandles").mockResolvedValue(oldCandles);
+    vi.spyOn(MarketRepository, "getLastCandleMeta").mockReturnValue({
+      provider: "yahoo-finance",
+      isStale: true,
+      fetchedAt: "2026-09-27T12:00:00.000Z",
+    });
+
+    const result = await loadAnalysisContext("GBPUSD", ["15min"], 200);
+    expect(result["15min"]!.candles).toHaveLength(200);
+    expect(result["15min"]!.dataFreshness).toEqual({
+      provider: "yahoo-finance",
+      isStale: true,
+      fetchedAt: "2026-09-27T12:00:00.000Z",
+    });
+  });
+
   it("runs real APA/ICT engines from three datasets without optional M5 or duplicate H4 requests", async () => {
     const minutes = { "4h": 240, "1h": 60, "15min": 15 };
     const fetch = vi

@@ -1,6 +1,9 @@
 import { discoverySymbols } from "@/lib/market-scanner/scan-schedule";
 import { normalizeMarketSymbol, findInstrument } from "@/lib/market/market-universe";
-import { MarketDataError } from "@/lib/providers/market-data";
+import {
+  MarketDataError,
+  type DataFreshnessMeta,
+} from "@/lib/providers/market-data";
 import { InstitutionalSetupService } from "@/lib/institutional-setup";
 import { OpportunityService } from "@/lib/opportunity";
 import { FocusScoreService } from "@/lib/focus-score";
@@ -36,6 +39,7 @@ export interface MarketIntelligenceResult {
   unavailableSections: string[];
   marketClosed: boolean;
   marketAvailability: ReturnType<typeof MarketAvailabilityService.current>;
+  dataFreshness: DataFreshnessMeta | null;
 }
 
 export class LoadMarketIntelligence {
@@ -68,22 +72,59 @@ export class LoadMarketIntelligence {
       unavailableSections: [],
       marketClosed: !availability.isOpen,
       marketAvailability: availability,
+      dataFreshness: null,
     };
 
     // Study snapshots have a separate lifetime from live analysis. Check the
     // market calendar before consulting either cache or requesting providers.
     if (!availability.isOpen) {
       const snapshot = await AnalysisCacheService.get(normalizedSymbol);
-      return snapshot ? { ...result, ...snapshot } : result;
+      return snapshot
+        ? {
+            ...result,
+            ...snapshot,
+            dataFreshness: {
+              provider: snapshot.setup.dataFreshness?.provider ?? "twelve-data",
+              isStale: true,
+              fetchedAt: snapshot.generatedAt,
+            },
+          }
+        : result;
     }
 
     if (!getActiveMarketSymbols().includes(normalizedSymbol)) {
       return result;
     }
 
-    // Give the inspected market priority over discovery requests. A failure
-    // here belongs to this market; never silently substitute another symbol.
-    const requested = await this.analyze(normalizedSymbol);
+    // Give the inspected market priority over discovery requests. If all live
+    // providers fail, fall back to the last saved institutional snapshot with
+    // `isStale: true` instead of showing an empty "unavailable" dead-end.
+    let requested: AnalysisSnapshot;
+    try {
+      requested = await this.analyze(normalizedSymbol);
+      result.dataFreshness = requested.setup.dataFreshness ?? {
+        provider: "twelve-data",
+        isStale: false,
+        fetchedAt: requested.generatedAt,
+      };
+    } catch (error) {
+      if (error instanceof MarketDataError) {
+        const cachedSnapshot = await AnalysisCacheService.get(normalizedSymbol);
+        if (cachedSnapshot) {
+          requested = cachedSnapshot;
+          result.dataFreshness = {
+            provider:
+              cachedSnapshot.setup.dataFreshness?.provider ?? "twelve-data",
+            isStale: true,
+            fetchedAt: cachedSnapshot.generatedAt,
+          };
+        } else {
+          throw error;
+        }
+      } else {
+        throw error;
+      }
+    }
     Object.assign(result, requested);
     if (!requested.focus) result.unavailableSections.push("Focus score");
 

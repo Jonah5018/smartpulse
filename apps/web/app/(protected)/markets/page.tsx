@@ -6,6 +6,10 @@ import {
 } from "@/components/markets/market-overview-card";
 
 import {
+  MarketFreshnessBadge,
+} from "@/components/markets/market-freshness-badge";
+
+import {
   requireWorkspace,
 } from "@/lib/auth";
 
@@ -59,16 +63,28 @@ export default async function MarketsPage() {
               </p>
             </div>
 
-            <div
-              className={
-                market.session.isOpen
-                  ? "rounded-full border border-emerald-900/50 bg-emerald-950/30 px-4 py-2 text-sm text-emerald-400"
-                  : "rounded-full border border-red-900/50 bg-red-950/30 px-4 py-2 text-sm text-red-400"
-              }
-            >
-              {market.session.isOpen
-                ? "Forex Open"
-                : "Forex Closed"}
+            <div className="flex flex-wrap items-center gap-2.5">
+              {market.dataStatus.available && (
+                <MarketFreshnessBadge
+                  provider={market.dataStatus.provider}
+                  isStale={market.dataStatus.isStale}
+                  fetchedAt={market.dataStatus.fetchedAt}
+                  showRefresh={true}
+                  cooldownKey="markets-overview"
+                />
+              )}
+
+              <div
+                className={
+                  market.session.isOpen
+                    ? "rounded-full border border-emerald-900/50 bg-emerald-950/30 px-4 py-1.5 text-xs font-medium text-emerald-400"
+                    : "rounded-full border border-red-900/50 bg-red-950/30 px-4 py-1.5 text-xs font-medium text-red-400"
+                }
+              >
+                {market.session.isOpen
+                  ? "Forex Open"
+                  : "Forex Closed"}
+              </div>
             </div>
           </div>
         </section>

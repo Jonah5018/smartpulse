@@ -2,12 +2,16 @@ import type { CandleInterval, MarketCandle } from "@/lib/market";
 import { MarketRepository } from "@/lib/repositories/market";
 import { MarketStructureAnalyzer } from "@/lib/market-structure/market-structure-analyzer";
 import type { MarketStructureAnalysis } from "@/lib/market-structure";
-import { MarketDataError } from "@/lib/providers/market-data";
+import {
+  MarketDataError,
+  type DataFreshnessMeta,
+} from "@/lib/providers/market-data";
 
 export interface TimeframeAnalysisContext {
   candles: MarketCandle[];
   structure: MarketStructureAnalysis;
   external: MarketStructureAnalysis;
+  dataFreshness?: DataFreshnessMeta;
 }
 
 export type AnalysisContext = Partial<Record<CandleInterval, TimeframeAnalysisContext>>;
@@ -32,6 +36,7 @@ export async function loadAnalysisContext(
   const entries = await Promise.all(
     [...new Set(timeframes)].map(async (timeframe) => {
       const received = await MarketRepository.getCandles(symbol, timeframe, outputsize);
+      const freshness = MarketRepository.getLastCandleMeta(symbol, timeframe);
       const duration = intervalMinutes[timeframe] * 60_000;
       const now = Date.now();
       // In-progress bars cannot confirm structural breaks or backtested pivots.
@@ -45,7 +50,12 @@ export async function loadAnalysisContext(
         });
       }
 
-      if (now - Date.parse(candles.at(-1)!.timestamp) > duration * 3) {
+      // Preserve strict freshness guard for fresh live fetches; allow SWR cached
+      // fallback data through transparently when live providers are down.
+      if (
+        !freshness?.isStale &&
+        now - Date.parse(candles.at(-1)!.timestamp) > duration * 3
+      ) {
         throw new MarketDataError("Stale candle history for " + timeframe + ".", {
           retryable: true,
         });
@@ -57,6 +67,7 @@ export async function loadAnalysisContext(
           candles,
           structure: MarketStructureAnalyzer.analyzeCandles(candles, timeframe, 2),
           external: MarketStructureAnalyzer.analyzeCandles(candles, timeframe, 5),
+          ...(freshness ? { dataFreshness: freshness } : {}),
         },
       ] as const;
     }),
