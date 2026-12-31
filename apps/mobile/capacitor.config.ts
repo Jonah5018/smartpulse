@@ -60,6 +60,13 @@ const config: CapacitorConfig = {
       initialViewportFitValueHint: "cover",
       style: "DARK",
     },
+    PushNotifications: {
+      presentationOptions: ["badge", "sound", "alert"],
+    },
+    LocalNotifications: {
+      smallIcon: "ic_launcher_foreground",
+      iconColor: "#00D4FF",
+    },
   },
 };
 

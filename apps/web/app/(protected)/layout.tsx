@@ -15,6 +15,10 @@ import {
 } from "@/lib/legal/legal-acceptance-repository";
 
 import {
+  getUserNotificationPreferences,
+} from "@/lib/notifications/preferences";
+
+import {
   createClient,
 } from "@/lib/supabase/server";
 
@@ -37,19 +41,29 @@ export default async function ProtectedLayout({
     redirect("/login");
   }
 
-  const hasCurrentLegalAcceptance =
-    await LegalAcceptanceRepository
-      .hasCurrentAcceptance(
-        supabase,
-        user.id
-      );
+  const [hasCurrentLegalAcceptance, notificationPreferences, profileRes] =
+    await Promise.all([
+      LegalAcceptanceRepository.hasCurrentAcceptance(supabase, user.id),
+      getUserNotificationPreferences(supabase, user.id),
+      supabase
+        .from("profiles")
+        .select("timezone")
+        .eq("id", user.id)
+        .maybeSingle(),
+    ]);
 
   if (!hasCurrentLegalAcceptance) {
     redirect("/legal-consent");
   }
 
+  const timezone =
+    (profileRes.data as { timezone?: string | null } | null)?.timezone ?? "UTC";
+
   return (
-    <ProtectedProviders>
+    <ProtectedProviders
+      notificationPreferences={notificationPreferences}
+      timezone={timezone}
+    >
       {children}
     </ProtectedProviders>
   );
