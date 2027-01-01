@@ -8,6 +8,11 @@ export interface PushRegistrationToken {
   value: string;
 }
 
+export interface PushRegistrationError {
+  error?: string;
+  message?: string;
+}
+
 export interface PushNotificationSchema {
   title?: string;
   body?: string;
@@ -51,8 +56,10 @@ export interface NativePushWindowLike {
   navigator?: { userAgent?: string };
   sessionStorage?: Storage;
   location: { assign: (url: string) => void };
+  dispatchEvent?: (event: Event) => boolean;
 }
 
+export const PUSH_REGISTERED_EVENT = "sp-push-device-registered";
 const REGISTERED_TOKEN_KEY = "sp.push.registered_token";
 const ALLOWED_DEEP_LINK_PREFIXES = [
   "/intelligence",
@@ -71,6 +78,14 @@ export function isNativeCapacitorRuntime(
   return Boolean(win?.Capacitor?.isNativePlatform?.());
 }
 
+export function isNativeAndroidRuntime(
+  win: NativePushWindowLike | undefined,
+): boolean {
+  if (!isNativeCapacitorRuntime(win)) return false;
+  const platform = win?.Capacitor?.getPlatform?.();
+  return !platform || platform === "android";
+}
+
 /**
  * Sanitizes notification deep-link payloads so taps can only navigate to
  * trusted internal SmartPulse paths (never arbitrary external URLs).
@@ -85,7 +100,10 @@ export function resolveNotificationDeepLink(
     rawUrl.startsWith("/") &&
     !rawUrl.startsWith("//") &&
     ALLOWED_DEEP_LINK_PREFIXES.some(
-      (prefix) => rawUrl === prefix || rawUrl.startsWith(`${prefix}?`) || rawUrl.startsWith(`${prefix}/`),
+      (prefix) =>
+        rawUrl === prefix ||
+        rawUrl.startsWith(`${prefix}?`) ||
+        rawUrl.startsWith(`${prefix}/`),
     )
   ) {
     return rawUrl;
@@ -99,19 +117,106 @@ export function resolveNotificationDeepLink(
   return null;
 }
 
+function formatRegistrationError(raw: unknown): string {
+  if (typeof raw === "string" && raw.trim()) return raw.trim();
+  if (raw && typeof raw === "object") {
+    const obj = raw as PushRegistrationError;
+    if (typeof obj.error === "string" && obj.error.trim()) return obj.error.trim();
+    if (typeof obj.message === "string" && obj.message.trim()) return obj.message.trim();
+    try {
+      return JSON.stringify(raw);
+    } catch {
+      return "Unknown Firebase registration error.";
+    }
+  }
+  return "Unknown Firebase registration error.";
+}
+
+async function postPushTokenToServer(
+  win: NativePushWindowLike,
+  token: string,
+  fetchFn: typeof fetch,
+): Promise<
+  | { ok: true; activeDeviceCount?: number }
+  | { ok: false; error: string }
+> {
+  const deviceLabel = win.navigator?.userAgent
+    ? `Android · ${win.navigator.userAgent.slice(0, 60)}`
+    : "SmartPulse Android";
+
+  try {
+    const response = await fetchFn("/api/notifications/register-token", {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        token,
+        platform: "android",
+        device_label: deviceLabel,
+      }),
+    });
+
+    const payload = (await response.json().catch(() => null)) as {
+      registered?: boolean;
+      activeDeviceCount?: number;
+      error?: string;
+    } | null;
+
+    if (!response.ok || !payload?.registered) {
+      return {
+        ok: false,
+        error:
+          payload?.error ||
+          `Server rejected token registration (HTTP ${response.status}).`,
+      };
+    }
+
+    try {
+      win.sessionStorage?.setItem(REGISTERED_TOKEN_KEY, token);
+    } catch {
+      // Ignore storage errors
+    }
+
+    try {
+      if (typeof CustomEvent !== "undefined" && win.dispatchEvent) {
+        win.dispatchEvent(
+          new CustomEvent(PUSH_REGISTERED_EVENT, {
+            detail: { activeDeviceCount: payload.activeDeviceCount },
+          }),
+        );
+      }
+    } catch {
+      // Ignore event dispatch failures
+    }
+
+    return { ok: true, activeDeviceCount: payload.activeDeviceCount };
+  } catch (error) {
+    return {
+      ok: false,
+      error:
+        error instanceof Error
+          ? `Network error saving push token: ${error.message}`
+          : "Network error saving push token.",
+    };
+  }
+}
+
 export interface InitNativePushOptions {
   enabled: boolean;
   onNavigate?: (path: string) => void;
   onForegroundNotification?: (notification: PushNotificationSchema) => void;
+  onRegistered?: (activeDeviceCount?: number) => void;
+  onError?: (message: string) => void;
   fetchImpl?: typeof fetch;
 }
 
 /**
  * Initializes Capacitor FCM Push Notifications on Android:
+ * - Attaches and awaits `registration`, `registrationError`, foreground, and
+ *   tap listeners STRICTLY BEFORE calling `PushNotifications.register()`
  * - Requests runtime POST_NOTIFICATIONS permission
- * - Creates the high-priority `smartpulse_alerts` Android channel
+ * - Best-effort creates the `smartpulse_alerts` Android channel
  * - Registers the FCM token with `POST /api/notifications/register-token`
- * - Deep-links notification taps directly to the relevant pair/Intelligence page
  *
  * Complete no-op on standard web browsers.
  */
@@ -128,110 +233,118 @@ export function attachNativePushNotifications(
   const handles: CapacitorListenerHandle[] = [];
   const fetchFn = options.fetchImpl ?? globalThis.fetch;
 
-  const registerHandle = (
-    maybePromise: Promise<CapacitorListenerHandle> | CapacitorListenerHandle,
+  const attachListener = async (
+    eventName:
+      | "registration"
+      | "registrationError"
+      | "pushNotificationReceived"
+      | "pushNotificationActionPerformed",
+    callback: (payload: unknown) => void,
   ) => {
-    if (maybePromise && "then" in maybePromise) {
-      void maybePromise.then((handle) => {
-        if (disposed) {
-          void handle.remove();
-        } else {
-          handles.push(handle);
-        }
-      });
-    } else if (maybePromise) {
-      handles.push(maybePromise);
+    const handle = await Promise.resolve(
+      pushPlugin.addListener(eventName, callback),
+    );
+    if (disposed) {
+      await Promise.resolve(handle.remove());
+    } else if (handle) {
+      handles.push(handle);
     }
   };
 
-  registerHandle(
-    pushPlugin.addListener("registration", (raw) => {
-      const token = (raw as PushRegistrationToken | undefined)?.value?.trim();
-      if (!token || disposed) return;
-
-      try {
-        if (win.sessionStorage?.getItem(REGISTERED_TOKEN_KEY) === token) {
-          return;
-        }
-      } catch {
-        // Continue registration even if sessionStorage is unavailable
-      }
-
-      const deviceLabel = win.navigator?.userAgent
-        ? `Android · ${win.navigator.userAgent.slice(0, 60)}`
-        : "SmartPulse Android";
-
-      void fetchFn("/api/notifications/register-token", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          token,
-          platform: "android",
-          device_label: deviceLabel,
-        }),
-      })
-        .then((res) => {
-          if (res.ok) {
-            try {
-              win.sessionStorage?.setItem(REGISTERED_TOKEN_KEY, token);
-            } catch {
-              // Ignore storage errors
-            }
-          }
-        })
-        .catch(() => {
-          // Non-fatal: will retry on next app boot
-        });
-    }),
-  );
-
-  registerHandle(
-    pushPlugin.addListener("pushNotificationReceived", (raw) => {
-      if (disposed) return;
-      options.onForegroundNotification?.(raw as PushNotificationSchema);
-    }),
-  );
-
-  registerHandle(
-    pushPlugin.addListener("pushNotificationActionPerformed", (raw) => {
-      if (disposed) return;
-      const action = raw as PushActionPerformed | undefined;
-      const target = resolveNotificationDeepLink(action?.notification?.data);
-      if (!target) return;
-
-      if (options.onNavigate) {
-        options.onNavigate(target);
-      } else {
-        win.location.assign(target);
-      }
-    }),
-  );
-
   void (async () => {
     try {
+      // 1. Attach & await ALL listeners strictly BEFORE calling register().
+      await Promise.all([
+        attachListener("registration", (raw) => {
+          const token = (raw as PushRegistrationToken | undefined)?.value?.trim();
+          if (!token || disposed) return;
+
+          try {
+            if (win.sessionStorage?.getItem(REGISTERED_TOKEN_KEY) === token) {
+              return;
+            }
+          } catch {
+            // Continue registration if sessionStorage is unavailable
+          }
+
+          void postPushTokenToServer(win, token, fetchFn).then((result) => {
+            if (disposed) return;
+            if (result.ok) {
+              options.onRegistered?.(result.activeDeviceCount);
+            } else {
+              console.warn("smartpulse.push.save_failed", result.error);
+              options.onError?.(result.error);
+            }
+          });
+        }),
+        attachListener("registrationError", (raw) => {
+          if (disposed) return;
+          const message = formatRegistrationError(raw);
+          console.warn("smartpulse.push.registration_error", message);
+          options.onError?.(`FCM registration error: ${message}`);
+        }),
+        attachListener("pushNotificationReceived", (raw) => {
+          if (disposed) return;
+          options.onForegroundNotification?.(raw as PushNotificationSchema);
+        }),
+        attachListener("pushNotificationActionPerformed", (raw) => {
+          if (disposed) return;
+          const action = raw as PushActionPerformed | undefined;
+          const target = resolveNotificationDeepLink(action?.notification?.data);
+          if (!target) return;
+
+          if (options.onNavigate) {
+            options.onNavigate(target);
+          } else {
+            win.location.assign(target);
+          }
+        }),
+      ]);
+
+      if (disposed) return;
+
+      // 2. Check / request runtime notification permission.
       let permission = await pushPlugin.checkPermissions();
-      if (permission.receive === "prompt" || permission.receive === "prompt-with-rationale") {
+      if (
+        permission.receive === "prompt" ||
+        permission.receive === "prompt-with-rationale"
+      ) {
         permission = await pushPlugin.requestPermissions();
       }
 
       if (disposed || permission.receive !== "granted") {
+        if (!disposed && permission.receive === "denied") {
+          options.onError?.("Notification permission was denied on this device.");
+        }
         return;
       }
 
-      await pushPlugin.createChannel?.({
-        id: "smartpulse_alerts",
-        name: "SmartPulse Alerts",
-        description: "High-probability setups, alerts, and institutional market signals",
-        importance: 4,
-        visibility: 1,
-        vibration: true,
-      });
+      // 3. Best-effort channel creation (must NEVER block register()).
+      try {
+        await pushPlugin.createChannel?.({
+          id: "smartpulse_alerts",
+          name: "SmartPulse Alerts",
+          description:
+            "High-probability setups, alerts, and institutional market signals",
+          importance: 4,
+          visibility: 1,
+          vibration: true,
+        });
+      } catch {
+        // Non-fatal on older Android versions or if channel already exists
+      }
 
+      // 4. Register with FCM only after listeners are guaranteed attached.
       if (!disposed) {
         await pushPlugin.register();
       }
-    } catch {
-      // Safe fail: missing google-services.json or denied permission must never crash UI
+    } catch (error) {
+      if (!disposed) {
+        const message =
+          error instanceof Error ? error.message : "Push initialization failed.";
+        console.warn("smartpulse.push.init_error", message);
+        options.onError?.(message);
+      }
     }
   })();
 
@@ -242,4 +355,201 @@ export function attachNativePushNotifications(
     }
     handles.length = 0;
   };
+}
+
+export type ManualPushRegistrationResult =
+  | {
+      ok: true;
+      tokenPreview: string;
+      activeDeviceCount?: number;
+    }
+  | {
+      ok: false;
+      stage: "plugin" | "permission" | "fcm" | "api" | "timeout";
+      error: string;
+    };
+
+/**
+ * Manually triggers permission check + FCM `PushNotifications.register()`,
+ * attaches `registration` & `registrationError` listeners BEFORE calling
+ * `register()`, saves the token via `/api/notifications/register-token`, and
+ * returns a detailed diagnostic result for the Settings UI.
+ */
+export async function registerNativePushDeviceNow(
+  win: NativePushWindowLike | undefined,
+  options?: {
+    fetchImpl?: typeof fetch;
+    timeoutMs?: number;
+  },
+): Promise<ManualPushRegistrationResult> {
+  if (!win || !isNativeCapacitorRuntime(win)) {
+    return {
+      ok: false,
+      stage: "plugin",
+      error:
+        "This action requires the SmartPulse Android app (native Capacitor runtime not detected).",
+    };
+  }
+
+  const pushPlugin = win.Capacitor?.Plugins?.PushNotifications;
+  if (!pushPlugin) {
+    return {
+      ok: false,
+      stage: "plugin",
+      error:
+        "Capacitor PushNotifications plugin is not available in this APK. Rebuild the Android app after running `npm run cap:sync`.",
+    };
+  }
+
+  const fetchFn = options?.fetchImpl ?? globalThis.fetch;
+  const timeoutMs = options?.timeoutMs ?? 15_000;
+
+  try {
+    let permission = await pushPlugin.checkPermissions();
+    if (
+      permission.receive === "prompt" ||
+      permission.receive === "prompt-with-rationale"
+    ) {
+      permission = await pushPlugin.requestPermissions();
+    }
+
+    if (permission.receive !== "granted") {
+      return {
+        ok: false,
+        stage: "permission",
+        error: `Notification permission is "${permission.receive}". Enable notifications for SmartPulse in Android App Settings and try again.`,
+      };
+    }
+  } catch (error) {
+    return {
+      ok: false,
+      stage: "permission",
+      error:
+        error instanceof Error
+          ? `Permission check failed: ${error.message}`
+          : "Permission check failed.",
+    };
+  }
+
+  try {
+    await pushPlugin.createChannel?.({
+      id: "smartpulse_alerts",
+      name: "SmartPulse Alerts",
+      description:
+        "High-probability setups, alerts, and institutional market signals",
+      importance: 4,
+      visibility: 1,
+      vibration: true,
+    });
+  } catch {
+    // Non-fatal; never block registration
+  }
+
+  // Clear session dedupe cache so manual registration always writes to server
+  try {
+    win.sessionStorage?.removeItem(REGISTERED_TOKEN_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+
+  const handles: CapacitorListenerHandle[] = [];
+
+  try {
+    const tokenOutcome = await new Promise<
+      { ok: true; token: string } | { ok: false; stage: "fcm" | "timeout"; error: string }
+    >((resolve) => {
+      let settled = false;
+      const finish = (
+        value:
+          | { ok: true; token: string }
+          | { ok: false; stage: "fcm" | "timeout"; error: string },
+      ) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(value);
+      };
+
+      const timer = setTimeout(() => {
+        finish({
+          ok: false,
+          stage: "timeout",
+          error:
+            "Timed out waiting for Firebase Cloud Messaging token (15s). Confirm google-services.json was present when building the APK and Google Play Services is available.",
+        });
+      }, timeoutMs);
+
+      void (async () => {
+        try {
+          const [regHandle, errHandle] = await Promise.all([
+            Promise.resolve(
+              pushPlugin.addListener("registration", (raw) => {
+                const token = (raw as PushRegistrationToken | undefined)?.value?.trim();
+                if (!token) {
+                  finish({
+                    ok: false,
+                    stage: "fcm",
+                    error: "Firebase returned an empty device token.",
+                  });
+                  return;
+                }
+                finish({ ok: true, token });
+              }),
+            ),
+            Promise.resolve(
+              pushPlugin.addListener("registrationError", (raw) => {
+                finish({
+                  ok: false,
+                  stage: "fcm",
+                  error: `Firebase registrationError: ${formatRegistrationError(raw)}`,
+                });
+              }),
+            ),
+          ]);
+
+          if (regHandle) handles.push(regHandle);
+          if (errHandle) handles.push(errHandle);
+
+          await pushPlugin.register();
+        } catch (error) {
+          finish({
+            ok: false,
+            stage: "fcm",
+            error:
+              error instanceof Error
+                ? `PushNotifications.register() failed: ${error.message}`
+                : "PushNotifications.register() failed.",
+          });
+        }
+      })();
+    });
+
+    if (!tokenOutcome.ok) {
+      return tokenOutcome;
+    }
+
+    const saved = await postPushTokenToServer(win, tokenOutcome.token, fetchFn);
+    if (!saved.ok) {
+      return {
+        ok: false,
+        stage: "api",
+        error: saved.error,
+      };
+    }
+
+    const preview =
+      tokenOutcome.token.length > 10
+        ? `…${tokenOutcome.token.slice(-8)}`
+        : tokenOutcome.token;
+
+    return {
+      ok: true,
+      tokenPreview: preview,
+      activeDeviceCount: saved.activeDeviceCount,
+    };
+  } finally {
+    for (const handle of handles) {
+      void handle.remove();
+    }
+  }
 }

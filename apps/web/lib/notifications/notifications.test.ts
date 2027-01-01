@@ -15,6 +15,7 @@ import {
 } from "@/lib/native/killzone-scheduler";
 import {
   attachNativePushNotifications,
+  registerNativePushDeviceNow,
   resolveNotificationDeepLink,
   type NativePushWindowLike,
 } from "@/lib/native/push-notifications";
@@ -240,21 +241,33 @@ describe("native push registration & deep-link safety", () => {
     expect(resolveNotificationDeepLink({ url: "//evil.example.com" })).toBeNull();
   });
 
-  it("registers Android FCM token and navigates on notification tap", async () => {
+  it("awaits registration & registrationError listeners BEFORE register() and navigates on tap", async () => {
     const listeners = new Map<string, (payload: unknown) => void>();
+    const callOrder: string[] = [];
     const navigate = vi.fn();
-    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ registered: true }), { status: 200 }));
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ registered: true, activeDeviceCount: 1 }), {
+        status: 200,
+      }),
+    );
 
     const mockWin: NativePushWindowLike = {
       Capacitor: {
         isNativePlatform: () => true,
+        getPlatform: () => "android",
         Plugins: {
           PushNotifications: {
             checkPermissions: vi.fn().mockResolvedValue({ receive: "granted" }),
             requestPermissions: vi.fn().mockResolvedValue({ receive: "granted" }),
-            register: vi.fn().mockResolvedValue(undefined),
-            createChannel: vi.fn().mockResolvedValue(undefined),
-            addListener: vi.fn((event, cb) => {
+            register: vi.fn(async () => {
+              callOrder.push("register");
+              listeners.get("registration")?.({
+                value: "fcm_android_token_abcdefghij123456",
+              });
+            }),
+            createChannel: vi.fn().mockRejectedValue(new Error("Unavailable on API 24")),
+            addListener: vi.fn(async (event, cb) => {
+              callOrder.push(`addListener:${event}`);
               listeners.set(event, cb);
               return { remove: vi.fn() };
             }),
@@ -270,10 +283,18 @@ describe("native push registration & deep-link safety", () => {
       fetchImpl: fetchMock as unknown as typeof fetch,
     });
 
-    listeners.get("registration")?.({ value: "fcm_android_token_abcdefghij123456" });
-    expect(fetchMock).toHaveBeenCalledWith(
-      "/api/notifications/register-token",
-      expect.objectContaining({ method: "POST" }),
+    await vi.waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/notifications/register-token",
+        expect.objectContaining({ method: "POST", credentials: "include" }),
+      );
+    });
+
+    expect(callOrder.indexOf("addListener:registration")).toBeLessThan(
+      callOrder.indexOf("register"),
+    );
+    expect(callOrder.indexOf("addListener:registrationError")).toBeLessThan(
+      callOrder.indexOf("register"),
     );
 
     listeners.get("pushNotificationActionPerformed")?.({
@@ -282,5 +303,86 @@ describe("native push registration & deep-link safety", () => {
     expect(navigate).toHaveBeenCalledWith("/intelligence?symbol=XAU%2FUSD");
 
     detach();
+  });
+
+  it("surfaces registrationError and API errors cleanly from registerNativePushDeviceNow", async () => {
+    const listeners = new Map<string, (payload: unknown) => void>();
+
+    const makeWin = (
+      onRegister: () => void,
+    ): NativePushWindowLike => ({
+      Capacitor: {
+        isNativePlatform: () => true,
+        getPlatform: () => "android",
+        Plugins: {
+          PushNotifications: {
+            checkPermissions: vi.fn().mockResolvedValue({ receive: "granted" }),
+            requestPermissions: vi.fn().mockResolvedValue({ receive: "granted" }),
+            register: vi.fn(async () => onRegister()),
+            createChannel: vi.fn().mockResolvedValue(undefined),
+            addListener: vi.fn(async (event, cb) => {
+              listeners.set(event, cb);
+              return { remove: vi.fn() };
+            }),
+          },
+        },
+      },
+      location: { assign: vi.fn() },
+    });
+
+    // 1. Firebase registrationError bubbles directly to UI
+    const errRes = await registerNativePushDeviceNow(
+      makeWin(() => {
+        listeners.get("registrationError")?.({ error: "FIS_AUTH_ERROR" });
+      }),
+    );
+    expect(errRes).toEqual({
+      ok: false,
+      stage: "fcm",
+      error: "Firebase registrationError: FIS_AUTH_ERROR",
+    });
+
+    // 2. API error bubbles directly to UI
+    const apiErrRes = await registerNativePushDeviceNow(
+      makeWin(() => {
+        listeners.get("registration")?.({
+          value: "fcm_token_manual_1234567890abcdef",
+        });
+      }),
+      {
+        fetchImpl: vi.fn().mockResolvedValue(
+          new Response(JSON.stringify({ error: "Push tokens table missing" }), {
+            status: 500,
+          }),
+        ) as unknown as typeof fetch,
+      },
+    );
+    expect(apiErrRes).toEqual({
+      ok: false,
+      stage: "api",
+      error: "Push tokens table missing",
+    });
+
+    // 3. Successful manual registration returns token preview + count
+    const okRes = await registerNativePushDeviceNow(
+      makeWin(() => {
+        listeners.get("registration")?.({
+          value: "fcm_token_manual_1234567890abcdef",
+        });
+      }),
+      {
+        fetchImpl: vi.fn().mockResolvedValue(
+          new Response(
+            JSON.stringify({ registered: true, activeDeviceCount: 1 }),
+            { status: 200 },
+          ),
+        ) as unknown as typeof fetch,
+      },
+    );
+    expect(okRes).toEqual({
+      ok: true,
+      tokenPreview: "…90abcdef",
+      activeDeviceCount: 1,
+    });
   });
 });

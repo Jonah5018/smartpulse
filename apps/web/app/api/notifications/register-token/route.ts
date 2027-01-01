@@ -68,14 +68,26 @@ export async function POST(request: Request) {
   if (upsertError) {
     console.error("smartpulse.notifications.register_token_failed", {
       code: upsertError.code,
+      message: upsertError.message,
     });
-    return NextResponse.json(
-      { error: "Unable to save device push token." },
-      { status: 500 },
-    );
+    const detail =
+      upsertError.code === "42P01" || upsertError.code === "PGRST205"
+        ? "Push tokens table is missing in Supabase. Run `npx supabase db push`."
+        : `Unable to save device push token (${upsertError.code ?? "db_error"}: ${upsertError.message}).`;
+    return NextResponse.json({ error: detail }, { status: 500 });
   }
 
-  return NextResponse.json({ registered: true, platform });
+  const { count } = await supabase
+    .from("device_push_tokens")
+    .select("id", { count: "exact", head: true })
+    .eq("user_id", user.id)
+    .eq("is_active", true);
+
+  return NextResponse.json({
+    registered: true,
+    platform,
+    activeDeviceCount: typeof count === "number" ? count : 1,
+  });
 }
 
 export async function DELETE(request: Request) {

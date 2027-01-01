@@ -1,6 +1,7 @@
 "use client";
 
-import { useActionState, useState } from "react";
+import { useActionState, useEffect, useState, useSyncExternalStore } from "react";
+import { useRouter } from "next/navigation";
 import { Bell, Clock, Loader2, Send, Smartphone } from "lucide-react";
 import { updateNotificationPreferences } from "@/app/(protected)/settings/actions";
 import type { NotificationPreferences } from "@/lib/notifications/preferences";
@@ -9,6 +10,12 @@ import {
   syncOfflineKillzoneAlerts,
   type NativeLocalNotificationsWindowLike,
 } from "@/lib/native/killzone-scheduler";
+import {
+  PUSH_REGISTERED_EVENT,
+  isNativeAndroidRuntime,
+  registerNativePushDeviceNow,
+  type NativePushWindowLike,
+} from "@/lib/native/push-notifications";
 
 interface NotificationSettingsPanelProps {
   initialPreferences: NotificationPreferences;
@@ -20,11 +27,27 @@ interface NotificationSettingsPanelProps {
   };
 }
 
+function subscribeNoop() {
+  return () => {};
+}
+
+function readIsNativeAndroid(): boolean {
+  if (typeof window === "undefined") return false;
+  return isNativeAndroidRuntime(window as unknown as NativePushWindowLike);
+}
+
 export function NotificationSettingsPanel({
   initialPreferences,
   timezone,
   activeDevices,
 }: NotificationSettingsPanelProps) {
+  const router = useRouter();
+  const isNativeAndroid = useSyncExternalStore(
+    subscribeNoop,
+    readIsNativeAndroid,
+    () => false,
+  );
+
   const [state, formAction, pending] = useActionState(
     updateNotificationPreferences,
     {},
@@ -47,11 +70,38 @@ export function NotificationSettingsPanel({
     initialPreferences.asian_killzone,
   );
 
+  const [deviceCountOverride, setDeviceCountOverride] = useState<number | null>(
+    null,
+  );
+  const displayedDeviceCount = deviceCountOverride ?? activeDevices.total;
+
+  const [registeringDevice, setRegisteringDevice] = useState(false);
+  const [registerFeedback, setRegisterFeedback] = useState<{
+    kind: "success" | "error";
+    message: string;
+  } | null>(null);
+
   const [testingPush, setTestingPush] = useState(false);
   const [testFeedback, setTestFeedback] = useState<{
     kind: "success" | "error";
     message: string;
   } | null>(null);
+
+  useEffect(() => {
+    const onRegistered = (event: Event) => {
+      const detail = (event as CustomEvent<{ activeDeviceCount?: number }>)
+        .detail;
+      if (typeof detail?.activeDeviceCount === "number") {
+        setDeviceCountOverride(detail.activeDeviceCount);
+      } else {
+        setDeviceCountOverride((prev) => Math.max(prev ?? activeDevices.total, 1));
+      }
+      router.refresh();
+    };
+
+    window.addEventListener(PUSH_REGISTERED_EVENT, onRegistered);
+    return () => window.removeEventListener(PUSH_REGISTERED_EVENT, onRegistered);
+  }, [activeDevices.total, router]);
 
   const killzoneSchedules = computeAllKillzoneSchedules(timezone);
   const scheduleById = Object.fromEntries(
@@ -71,6 +121,46 @@ export function NotificationSettingsPanel({
     );
   }
 
+  async function handleRegisterThisDevice() {
+    if (registeringDevice) return;
+    setRegisteringDevice(true);
+    setRegisterFeedback(null);
+
+    try {
+      const result = await registerNativePushDeviceNow(
+        window as unknown as NativePushWindowLike,
+      );
+
+      if (result.ok) {
+        if (typeof result.activeDeviceCount === "number") {
+          setDeviceCountOverride(result.activeDeviceCount);
+        } else {
+          setDeviceCountOverride((prev) => Math.max(prev ?? activeDevices.total, 1));
+        }
+        setRegisterFeedback({
+          kind: "success",
+          message: `Device registered for push notifications (token ${result.tokenPreview}).`,
+        });
+        router.refresh();
+      } else {
+        setRegisterFeedback({
+          kind: "error",
+          message: `[${result.stage}] ${result.error}`,
+        });
+      }
+    } catch (error) {
+      setRegisterFeedback({
+        kind: "error",
+        message:
+          error instanceof Error
+            ? `Device registration failed: ${error.message}`
+            : "Device registration failed.",
+      });
+    } finally {
+      setRegisteringDevice(false);
+    }
+  }
+
   async function handleSendTestPush() {
     if (testingPush) return;
     setTestingPush(true);
@@ -79,6 +169,7 @@ export function NotificationSettingsPanel({
     try {
       const response = await fetch("/api/notifications/test", {
         method: "POST",
+        credentials: "include",
       });
 
       const payload = (await response.json().catch(() => null)) as {
@@ -132,9 +223,9 @@ export function NotificationSettingsPanel({
 
         <span className="inline-flex items-center gap-1.5 self-start rounded-full border border-slate-700 bg-slate-900/70 px-3 py-1 text-xs text-slate-300">
           <Smartphone size={13} className="text-cyan-400" aria-hidden="true" />
-          {activeDevices.total > 0
-            ? `${activeDevices.total} active ${
-                activeDevices.total === 1 ? "device" : "devices"
+          {displayedDeviceCount > 0
+            ? `${displayedDeviceCount} active ${
+                displayedDeviceCount === 1 ? "device" : "devices"
               }`
             : "No device registered yet"}
         </span>
@@ -333,6 +424,18 @@ export function NotificationSettingsPanel({
           {state.success}
         </p>
       )}
+      {registerFeedback && (
+        <p
+          role={registerFeedback.kind === "error" ? "alert" : "status"}
+          className={
+            registerFeedback.kind === "error"
+              ? "sp-notice"
+              : "text-sm text-emerald-300"
+          }
+        >
+          {registerFeedback.message}
+        </p>
+      )}
       {testFeedback && (
         <p
           role={testFeedback.kind === "error" ? "alert" : "status"}
@@ -347,24 +450,51 @@ export function NotificationSettingsPanel({
       )}
 
       <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-        <button
-          type="button"
-          onClick={handleSendTestPush}
-          disabled={testingPush}
-          className="sp-button-secondary"
-        >
-          {testingPush ? (
-            <>
-              <Loader2 size={15} className="animate-spin" aria-hidden="true" />
-              Sending test…
-            </>
-          ) : (
-            <>
-              <Send size={15} aria-hidden="true" />
-              Send Test Notification
-            </>
+        <div className="flex flex-wrap items-center gap-3">
+          {isNativeAndroid && (
+            <button
+              type="button"
+              onClick={handleRegisterThisDevice}
+              disabled={registeringDevice}
+              className="sp-button-secondary border-cyan-500/40 text-cyan-200 hover:border-cyan-400"
+            >
+              {registeringDevice ? (
+                <>
+                  <Loader2
+                    size={15}
+                    className="animate-spin"
+                    aria-hidden="true"
+                  />
+                  Registering device…
+                </>
+              ) : (
+                <>
+                  <Smartphone size={15} aria-hidden="true" />
+                  Register This Device
+                </>
+              )}
+            </button>
           )}
-        </button>
+
+          <button
+            type="button"
+            onClick={handleSendTestPush}
+            disabled={testingPush}
+            className="sp-button-secondary"
+          >
+            {testingPush ? (
+              <>
+                <Loader2 size={15} className="animate-spin" aria-hidden="true" />
+                Sending test…
+              </>
+            ) : (
+              <>
+                <Send size={15} aria-hidden="true" />
+                Send Test Notification
+              </>
+            )}
+          </button>
+        </div>
 
         <button type="submit" disabled={pending} className="sp-button-primary">
           {pending ? "Saving…" : "Save notification settings"}

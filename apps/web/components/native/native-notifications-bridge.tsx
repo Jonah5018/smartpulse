@@ -34,6 +34,7 @@ export function NativeNotificationsBridge({
     return attachNativePushNotifications(win, {
       enabled: preferences.push_enabled,
       onNavigate: (path) => router.push(path),
+      onRegistered: () => router.refresh(),
     });
   }, [preferences.push_enabled, router]);
 
