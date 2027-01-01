@@ -58,7 +58,15 @@ jobs:
         working-directory: apps/mobile
         env:
           CAPACITOR_SERVER_URL: ${{ steps.server.outputs.url }}
-        run: npx cap sync android
+        run: |
+          npx cap sync android
+          echo "=== capacitor.plugins.json ==="
+          cat android/app/src/main/assets/capacitor.plugins.json
+          grep -q "PushNotificationsPlugin" android/app/src/main/assets/capacitor.plugins.json
+          grep -q "LocalNotificationsPlugin" android/app/src/main/assets/capacitor.plugins.json
+          if [[ ! -f android/app/google-services.json ]]; then
+            echo "::warning::google-services.json not found; FCM push notifications will be disabled in this APK"
+          fi
 
       - name: Grant execute permission for Gradle wrapper
         working-directory: apps/mobile/android
@@ -66,9 +74,9 @@ jobs:
 
       - name: Assemble Android Debug APK
         working-directory: apps/mobile/android
-        run: ./gradlew assembleDebug
+        run: ./gradlew clean assembleDebug
 
-      - name: Verify APK output
+      - name: Verify APK output and bundled Capacitor plugins
         working-directory: apps/mobile/android
         run: |
           APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
@@ -77,6 +85,10 @@ jobs:
             exit 1
           fi
           ls -lh "$APK_PATH"
+          echo "=== APK assets/capacitor.plugins.json ==="
+          unzip -p "$APK_PATH" assets/capacitor.plugins.json
+          unzip -p "$APK_PATH" assets/capacitor.plugins.json | grep -q "PushNotificationsPlugin"
+          unzip -p "$APK_PATH" assets/capacitor.plugins.json | grep -q "LocalNotificationsPlugin"
 
       - name: Upload Debug APK artifact
         uses: actions/upload-artifact@v4

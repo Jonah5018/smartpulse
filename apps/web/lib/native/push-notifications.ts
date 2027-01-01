@@ -45,15 +45,38 @@ export interface CapacitorPushNotificationsPlugin {
   ) => Promise<CapacitorListenerHandle> | CapacitorListenerHandle;
 }
 
+export interface CapacitorPluginHeader {
+  name: string;
+  methods?: Array<{ name: string; rtype?: string }>;
+}
+
 export interface NativePushWindowLike {
   Capacitor?: {
     isNativePlatform?: () => boolean;
     getPlatform?: () => string;
+    isPluginAvailable?: (name: string) => boolean;
+    nativePromise?: <T = unknown>(
+      pluginName: string,
+      methodName: string,
+      options?: Record<string, unknown>,
+    ) => Promise<T>;
+    addListener?: (
+      pluginName: string,
+      eventName: string,
+      callback: (payload: unknown) => void,
+    ) => Promise<CapacitorListenerHandle> | CapacitorListenerHandle;
+    PluginHeaders?: CapacitorPluginHeader[];
     Plugins?: {
       PushNotifications?: CapacitorPushNotificationsPlugin;
+      [key: string]: unknown;
     };
   };
-  navigator?: { userAgent?: string };
+  navigator?: {
+    userAgent?: string;
+    serviceWorker?: {
+      getRegistrations?: () => Promise<Array<{ unregister: () => Promise<boolean> }>>;
+    };
+  };
   sessionStorage?: Storage;
   location: { assign: (url: string) => void };
   dispatchEvent?: (event: Event) => boolean;
@@ -84,6 +107,97 @@ export function isNativeAndroidRuntime(
   if (!isNativeCapacitorRuntime(win)) return false;
   const platform = win?.Capacitor?.getPlatform?.();
   return !platform || platform === "android";
+}
+
+/**
+ * Unregisters any stale Service Workers when running inside a native Capacitor
+ * WebView so cached Service Workers can never interfere with Capacitor JS
+ * plugin injection. Safe no-op on regular web browsers.
+ */
+export async function unregisterServiceWorkersOnNative(
+  win: NativePushWindowLike | undefined,
+): Promise<number> {
+  if (!win || !isNativeCapacitorRuntime(win)) return 0;
+  const getRegs = win.navigator?.serviceWorker?.getRegistrations;
+  if (typeof getRegs !== "function") return 0;
+
+  try {
+    const registrations = await getRegs.call(win.navigator!.serviceWorker);
+    let count = 0;
+    for (const reg of registrations) {
+      try {
+        if (await reg.unregister()) count++;
+      } catch {
+        // Ignore individual unregister errors
+      }
+    }
+    return count;
+  } catch {
+    return 0;
+  }
+}
+
+/**
+ * Resolves the native Capacitor `PushNotifications` plugin via:
+ * 1. `Capacitor.Plugins.PushNotifications` (standard injected proxy)
+ * 2. `Capacitor.isPluginAvailable("PushNotifications")` / `PluginHeaders`
+ *    direct bridge fallback if `nativePromise` + `addListener` are present.
+ */
+export function resolvePushNotificationsPlugin(
+  win: NativePushWindowLike | undefined,
+): CapacitorPushNotificationsPlugin | null {
+  const cap = win?.Capacitor;
+  if (!cap) return null;
+
+  const direct = cap.Plugins?.PushNotifications;
+  if (direct && typeof direct.register === "function") {
+    return direct;
+  }
+
+  const availableByFlag = cap.isPluginAvailable?.("PushNotifications") === true;
+  const availableInHeaders = Boolean(
+    cap.PluginHeaders?.some((h) => h.name === "PushNotifications"),
+  );
+
+  if (
+    (availableByFlag || availableInHeaders) &&
+    typeof cap.nativePromise === "function" &&
+    typeof cap.addListener === "function"
+  ) {
+    return {
+      checkPermissions: () =>
+        cap.nativePromise!<PushPermissionStatus>(
+          "PushNotifications",
+          "checkPermissions",
+          {},
+        ),
+      requestPermissions: () =>
+        cap.nativePromise!<PushPermissionStatus>(
+          "PushNotifications",
+          "requestPermissions",
+          {},
+        ),
+      register: () =>
+        cap.nativePromise!<void>("PushNotifications", "register", {}),
+      createChannel: (channel) =>
+        cap.nativePromise!<void>("PushNotifications", "createChannel", channel),
+      addListener: (eventName, listenerFunc) =>
+        cap.addListener!("PushNotifications", eventName, listenerFunc),
+    };
+  }
+
+  return null;
+}
+
+export function describeCapacitorPluginState(
+  win: NativePushWindowLike | undefined,
+): string {
+  const cap = win?.Capacitor;
+  if (!cap) return "Capacitor runtime not present";
+  const pluginKeys = Object.keys(cap.Plugins ?? {});
+  const headerNames = (cap.PluginHeaders ?? []).map((h) => h.name);
+  const available = cap.isPluginAvailable?.("PushNotifications");
+  return `isPluginAvailable=${String(available)}, Plugins=[${pluginKeys.join(", ") || "none"}], Headers=[${headerNames.join(", ") || "none"}]`;
 }
 
 /**
@@ -224,7 +338,7 @@ export function attachNativePushNotifications(
   win: NativePushWindowLike | undefined,
   options: InitNativePushOptions,
 ): () => void {
-  const pushPlugin = win?.Capacitor?.Plugins?.PushNotifications;
+  const pushPlugin = resolvePushNotificationsPlugin(win);
   if (!win || !isNativeCapacitorRuntime(win) || !pushPlugin || !options.enabled) {
     return () => {};
   }
@@ -391,13 +505,12 @@ export async function registerNativePushDeviceNow(
     };
   }
 
-  const pushPlugin = win.Capacitor?.Plugins?.PushNotifications;
+  const pushPlugin = resolvePushNotificationsPlugin(win);
   if (!pushPlugin) {
     return {
       ok: false,
       stage: "plugin",
-      error:
-        "Capacitor PushNotifications plugin is not available in this APK. Rebuild the Android app after running `npm run cap:sync`.",
+      error: `Capacitor PushNotifications plugin is not available in this APK (${describeCapacitorPluginState(win)}). Reinstall the latest APK built after running \`npm run cap:sync\`.`,
     };
   }
 

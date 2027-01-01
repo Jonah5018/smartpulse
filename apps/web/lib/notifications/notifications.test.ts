@@ -17,6 +17,8 @@ import {
   attachNativePushNotifications,
   registerNativePushDeviceNow,
   resolveNotificationDeepLink,
+  resolvePushNotificationsPlugin,
+  unregisterServiceWorkersOnNative,
   type NativePushWindowLike,
 } from "@/lib/native/push-notifications";
 
@@ -384,5 +386,66 @@ describe("native push registration & deep-link safety", () => {
       tokenPreview: "…90abcdef",
       activeDeviceCount: 1,
     });
+  });
+
+  it("falls back to PluginHeaders/isPluginAvailable bridge proxy and reports loaded plugins when missing", async () => {
+    const nativePromise = vi.fn().mockResolvedValue({ receive: "granted" });
+    const addListener = vi.fn().mockResolvedValue({ remove: vi.fn() });
+
+    const headerOnlyWin: NativePushWindowLike = {
+      Capacitor: {
+        isNativePlatform: () => true,
+        isPluginAvailable: (name) => name === "PushNotifications",
+        PluginHeaders: [{ name: "PushNotifications" }],
+        Plugins: {},
+        nativePromise,
+        addListener,
+      },
+      location: { assign: vi.fn() },
+    };
+
+    const proxy = resolvePushNotificationsPlugin(headerOnlyWin);
+    expect(proxy).not.toBeNull();
+    await proxy!.checkPermissions();
+    expect(nativePromise).toHaveBeenCalledWith(
+      "PushNotifications",
+      "checkPermissions",
+      {},
+    );
+
+    const missingWin: NativePushWindowLike = {
+      Capacitor: {
+        isNativePlatform: () => true,
+        isPluginAvailable: () => false,
+        Plugins: { App: {}, SystemBars: {} },
+        PluginHeaders: [{ name: "App" }],
+      },
+      location: { assign: vi.fn() },
+    };
+
+    const missingRes = await registerNativePushDeviceNow(missingWin);
+    expect(missingRes.ok).toBe(false);
+    if (!missingRes.ok) {
+      expect(missingRes.stage).toBe("plugin");
+      expect(missingRes.error).toContain("Plugins=[App, SystemBars]");
+      expect(missingRes.error).toContain("isPluginAvailable=false");
+    }
+  });
+
+  it("unregisters any stale Service Workers when running inside native Capacitor", async () => {
+    const unregister = vi.fn().mockResolvedValue(true);
+    const nativeWin: NativePushWindowLike = {
+      Capacitor: { isNativePlatform: () => true },
+      navigator: {
+        serviceWorker: {
+          getRegistrations: vi.fn().mockResolvedValue([{ unregister }]),
+        },
+      },
+      location: { assign: vi.fn() },
+    };
+
+    const count = await unregisterServiceWorkersOnNative(nativeWin);
+    expect(count).toBe(1);
+    expect(unregister).toHaveBeenCalledTimes(1);
   });
 });

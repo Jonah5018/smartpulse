@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import type { NotificationPreferences } from "@/lib/notifications/preferences";
 import {
   attachNativePushNotifications,
+  unregisterServiceWorkersOnNative,
   type NativePushWindowLike,
 } from "@/lib/native/push-notifications";
 import {
@@ -31,6 +32,7 @@ export function NativeNotificationsBridge({
 
   useEffect(() => {
     const win = window as unknown as NativePushWindowLike;
+    void unregisterServiceWorkersOnNative(win);
     return attachNativePushNotifications(win, {
       enabled: preferences.push_enabled,
       onNavigate: (path) => router.push(path),
