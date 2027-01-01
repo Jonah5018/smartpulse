@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "395451714985",
+    "project_id": "smartpulse-428cc",
+    "storage_bucket": "smartpulse-428cc.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:395451714985:android:7a8fedf36af3c19506c8b8",
+        "android_client_info": {
+          "package_name": "com.smartpulse.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCA2ewpIyuH7lx3d2BO1V4vOex_zpP3gfg"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
